@@ -3,9 +3,10 @@ import { AsyncResult } from "effect/reactivity"
 import { Command, Head, Router, UiSchema } from "effect/ui"
 import { Html, HtmlHead } from "effect/ui/html"
 import { Button, buttonVariants } from "#ui/button"
+import { DialogBackdrop, DialogDescription, DialogFooter, DialogHeader, DialogPopup, DialogTitle, DialogViewport } from "#ui/dialog"
 import { Input } from "#ui/input"
 import { Toaster } from "#ui/toast"
-import { ToastProvider } from "effect/ui/kit"
+import { Dialog, ToastProvider } from "effect/ui/kit"
 import { errorText, PROJECT_RE } from "#shared/domain"
 import { GetMe, ListProjects, Logout } from "#shared/queries"
 import { AuditPage } from "./pages/AuditPage.ts"
@@ -19,6 +20,8 @@ const AppNavigation = Router.navigable(AppRoute)
 
 export const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
+  RequestedNewProject: {},
+  RequestedCloseNewProject: {},
   ChangedNewProject: { name: Schema.String },
   SubmittedNewProject: {},
   PressedLogout: {},
@@ -40,23 +43,32 @@ const navLink = (active: boolean) =>
 export const App = Html.component({
   name: "App",
   props: Schema.Struct({ route: AppRoute }),
-  model: Schema.Struct({ route: AppRoute, newProject: Schema.String, newProjectError: Schema.NullOr(Schema.String) }),
+  model: Schema.Struct({
+    route: AppRoute,
+    /** The New project dialog's draft; `null` while it's closed. */
+    newProject: Schema.NullOr(Schema.Struct({ name: Schema.String, error: Schema.NullOr(Schema.String) }))
+  }),
   message: AppMessage,
   queries: {
     me: { query: GetMe, args: () => ({}) },
     projects: { query: ListProjects, args: () => ({}) }
   }
 }).make({
-  init: ($) => ({ route: $.props.route, newProject: "", newProjectError: null }),
+  init: ($) => ({ route: $.props.route, newProject: null }),
   update: {
     ChangedRoute: ($, { route }) => $.evolve({ route }),
-    ChangedNewProject: ($, { name }) => $.evolve({ newProject: name, newProjectError: null }),
+    RequestedNewProject: ($) => $.evolve({ newProject: { name: "", error: null } }),
+    RequestedCloseNewProject: ($) => $.evolve({ newProject: null }),
+    ChangedNewProject: ($, { name }) => ($.model.newProject === null ? $.model : $.evolve({ newProject: { name, error: null } })),
     SubmittedNewProject: ($) => {
-      const project = $.model.newProject.trim()
+      const draft = $.model.newProject
+      if (draft === null) return $.model
+      const project = draft.name.trim()
       if (!PROJECT_RE.test(project)) {
-        return $.evolve({ newProjectError: "Lowercase letters, digits, dots, dashes and underscores." })
+        return $.evolve({ newProject: { ...draft, error: "Lowercase letters, digits, dots, dashes and underscores." } })
       }
-      return $.evolve({ newProject: "" }).run(AppNavigation.Project.push({ params: { project } }).pipe(Command.asNoop))
+      // A project exists once it has a secret, so open its (empty) page to add the first one.
+      return $.evolve({ newProject: null }).run(AppNavigation.Project.push({ params: { project } }).pipe(Command.asNoop))
     },
     PressedLogout: ($) =>
       $.run(
@@ -84,6 +96,7 @@ export const App = Html.component({
           view: (toasts) =>
         h.div.class("flex min-h-screen flex-col").children(
           Toaster(h, toasts),
+          NewProjectDialog(h, model.newProject),
           h.header.class("flex h-13 items-center justify-between border-b px-5").children(
             h.a.attr("href", AppRoute.Index.href()).class("flex items-center gap-2 text-[15px] font-semibold tracking-tight no-underline text-foreground").children(
               Icon(h, "logo", "size-5"),
@@ -115,7 +128,11 @@ export const App = Html.component({
                     )
                 )
               }),
-              h.a.attr("href", AppRoute.Index.href()).class(navLink(model.route._tag === "Index")).children(Icon(h, "folderAdd", "size-4 text-muted-foreground"), "New project"),
+              h.button
+                .attr("type", "button")
+                .class(navLink(false))
+                .on("click", AppMessage.RequestedNewProject())
+                .children(Icon(h, "folderAdd", "size-4 text-muted-foreground"), "New project"),
               h.p.class("m-0 px-2 pt-4 pb-1 text-xs font-medium text-muted-foreground").children("Access"),
               h.a.attr("href", AppRoute.Tokens.href()).class(navLink(model.route._tag === "Tokens")).children(Icon(h, "token", "size-4 text-muted-foreground"), "Tokens"),
               h.a.attr("href", AppRoute.Audit.href()).class(navLink(model.route._tag === "Audit")).children(Icon(h, "audit", "size-4 text-muted-foreground"), "Audit log")
@@ -124,22 +141,19 @@ export const App = Html.component({
               h.div.class("mx-auto max-w-5xl").children(
                 AppRoute.match(model.route, {
                   Index: () =>
-                    h.section.class("flex max-w-md flex-col gap-5").children(
-                      h.div.class("grid size-11 place-items-center rounded-full bg-muted text-muted-foreground").children(Icon(h, "folderAdd", "size-5")),
-                      PageHeader(h, "New project", "A project is created by its first secret. Name it, then add secrets."),
-                      h.form.class("flex flex-col gap-3").on("submit", AppMessage.SubmittedNewProject()).children(
-                        h.label.class(labelClass).children(
-                          "Project name",
-                          Input(h, {
-                            props: { value: model.newProject },
-                            onUpdate: ({ value }) => AppMessage.ChangedNewProject({ name: value })
-                          }).attrs({ placeholder: "swiss-alps", autocomplete: "off" }).class(mono)
-                        ),
-                        model.newProjectError !== null &&
-                          h.p.attr("role", "alert").class("m-0 text-[13px] text-destructive").children(model.newProjectError),
-                        h.div.children(Button(h, { props: { type: "submit" } }).children("Open project"))
-                      )
-                    ),
+                    AsyncResult.isSuccess(h.queries.projects) && h.queries.projects.value.length === 0
+                      ? EmptyState(h, {
+                        icon: "folderAdd",
+                        title: "No projects yet",
+                        description: "A project groups the secrets of one app or service. Create one to add its first secret.",
+                        action: Button(h, { variant: "outline", onPress: AppMessage.RequestedNewProject() }).children(Icon(h, "add"), "New project")
+                      })
+                      : EmptyState(h, {
+                        icon: "folder",
+                        title: "Pick a project",
+                        description: "Choose a project in the sidebar to see its secrets, or create a new one.",
+                        action: Button(h, { variant: "outline", onPress: AppMessage.RequestedNewProject() }).children(Icon(h, "add"), "New project")
+                      }),
                   Project: (route) => SecretsPage(h, { key: AppRoute.printPath(route), props: { project: route.params.project } }),
                   Tokens: (route) => TokensPage(h, { key: AppRoute.printPath(route) }),
                   Audit: (route) => AuditPage(h, { key: AppRoute.printPath(route) }),
@@ -190,3 +204,40 @@ const ShellSkeleton = (h: Html.H<typeof AppMessage.Type>) =>
       )
     )
   )
+
+const NewProjectDialog = (
+  h: Html.H<typeof AppMessage.Type>,
+  draft: { readonly name: string; readonly error: string | null } | null
+) =>
+  Dialog(h, {
+    props: { open: draft !== null },
+    onEmit: { RequestedOpen: () => undefined, RequestedClose: () => AppMessage.RequestedCloseNewProject(), Settled: () => undefined },
+    view: (dialog) =>
+      h.div.children(dialog.portal(h.div)?.children(
+        DialogBackdrop(h, dialog),
+        DialogViewport(h, dialog).children(
+          DialogPopup(h, dialog, { size: "sm" }).children(
+            draft &&
+              h.form.class("flex flex-col gap-4").on("submit", AppMessage.SubmittedNewProject()).children(
+                DialogHeader(h).children(
+                  DialogTitle(h, dialog).children("New project"),
+                  DialogDescription(h, dialog).children("A project is created by its first secret. Name it, then add secrets.")
+                ),
+                h.label.class(labelClass).children(
+                  "Project name",
+                  Input(h, {
+                    element: dialog.initialFocus(h.input),
+                    props: { value: draft.name },
+                    onUpdate: ({ value }) => AppMessage.ChangedNewProject({ name: value })
+                  }).attrs({ placeholder: "swiss-alps", autocomplete: "off", spellcheck: "false" }).class(mono)
+                ),
+                draft.error !== null && h.p.attr("role", "alert").class("m-0 text-[13px] text-destructive").children(draft.error),
+                DialogFooter(h).children(
+                  Button(h, { element: dialog.close(h.button), variant: "outline" }).children("Cancel"),
+                  Button(h, { props: { type: "submit" } }).children("Create")
+                )
+              )
+          )
+        )
+      ))
+  })
