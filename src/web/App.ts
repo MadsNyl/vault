@@ -3,10 +3,12 @@ import { AsyncResult } from "effect/reactivity"
 import { Command, Head, Router, UiSchema } from "effect/ui"
 import { Html, HtmlHead } from "effect/ui/html"
 import { Button, buttonVariants } from "#ui/button"
-import { DialogBackdrop, DialogDescription, DialogFooter, DialogHeader, DialogPopup, DialogTitle, DialogViewport } from "#ui/dialog"
+import { DialogBackdrop, DialogFooter, DialogHeader, DialogPopup, DialogTitle, DialogViewport } from "#ui/dialog"
 import { Input } from "#ui/input"
 import { Toaster } from "#ui/toast"
-import { Dialog, ToastProvider } from "effect/ui/kit"
+import { Avatar, Dialog, Popover, ToastProvider } from "effect/ui/kit"
+import { AvatarFallback, AvatarRoot } from "#ui/avatar"
+import { PopoverDescription, PopoverPopup, PopoverPositioner, PopoverTitle } from "#ui/popover"
 import { errorText, PROJECT_RE } from "#shared/domain"
 import { GetMe, ListProjects, Logout } from "#shared/queries"
 import { AuditPage } from "./pages/AuditPage.ts"
@@ -24,6 +26,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedCloseNewProject: {},
   ChangedNewProject: { name: Schema.String },
   SubmittedNewProject: {},
+  RequestedOpenAccount: {},
+  RequestedCloseAccount: {},
   PressedLogout: {},
   LoggedOut: {}
 })
@@ -46,7 +50,8 @@ export const App = Html.component({
   model: Schema.Struct({
     route: AppRoute,
     /** The New project dialog's draft; `null` while it's closed. */
-    newProject: Schema.NullOr(Schema.Struct({ name: Schema.String, error: Schema.NullOr(Schema.String) }))
+    newProject: Schema.NullOr(Schema.Struct({ name: Schema.String, error: Schema.NullOr(Schema.String) })),
+    accountOpen: Schema.Boolean
   }),
   message: AppMessage,
   queries: {
@@ -54,7 +59,7 @@ export const App = Html.component({
     projects: { query: ListProjects, args: () => ({}) }
   }
 }).make({
-  init: ($) => ({ route: $.props.route, newProject: null }),
+  init: ($) => ({ route: $.props.route, newProject: null, accountOpen: false }),
   update: {
     ChangedRoute: ($, { route }) => $.evolve({ route }),
     RequestedNewProject: ($) => $.evolve({ newProject: { name: "", error: null } }),
@@ -70,6 +75,8 @@ export const App = Html.component({
       // A project exists once it has a secret, so open its (empty) page to add the first one.
       return $.evolve({ newProject: null }).run(AppNavigation.Project.push({ params: { project } }).pipe(Command.asNoop))
     },
+    RequestedOpenAccount: ($) => $.evolve({ accountOpen: true }),
+    RequestedCloseAccount: ($) => $.evolve({ accountOpen: false }),
     PressedLogout: ($) =>
       $.run(
         Logout.make({}).pipe(
@@ -79,7 +86,7 @@ export const App = Html.component({
     LoggedOut: ($) => $.run(ReloadHome.make({}).pipe(Command.asNoop))
   },
   subscriptions: ({ model }) => [Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route }))],
-  head: () => [Head.titleTemplate((title) => `${title} · vault`), HtmlHead.lang("en")],
+  head: () => [Head.titleTemplate((title) => `${title} · Vault`), HtmlHead.lang("en")],
   view: (h, model) =>
     AsyncResult.match(h.queries.me, {
       onInitial: () => ShellSkeleton(h),
@@ -94,39 +101,31 @@ export const App = Html.component({
       onSuccess: ({ value: me }) =>
         ToastProvider(h, {
           view: (toasts) =>
-        h.div.class("flex min-h-screen flex-col").children(
+        h.div.class("flex min-h-screen flex-col md:flex-row").children(
           Toaster(h, toasts),
           NewProjectDialog(h, model.newProject),
-          h.header.class("flex h-13 items-center justify-between border-b px-5").children(
-            h.a.attr("href", AppRoute.Index.href()).class("flex items-center gap-2 text-[15px] font-semibold tracking-tight no-underline text-foreground").children(
-              Icon(h, "logo", "size-5"),
-              "vault"
-            ),
-            h.div.class("flex items-center gap-3 text-[13px] text-muted-foreground").children(
-              h.span(me.email),
-              Button(h, { variant: "outline", size: "sm", loading: h.isRunning(Logout), onPress: AppMessage.PressedLogout() })
-                .children(Icon(h, "logout"), "Log out")
-            )
-          ),
-          h.div.class("flex flex-1 flex-col md:flex-row").children(
-            h.nav.attr("aria-label", "Sections").class("flex flex-col gap-1 border-b p-3 md:w-56 md:border-r md:border-b-0").children(
+          h.aside.class("flex shrink-0 flex-col border-b md:sticky md:top-0 md:h-screen md:w-60 md:border-r md:border-b-0").children(
+            h.a
+              .attr("href", AppRoute.Index.href())
+              .class("flex h-14 items-center gap-2 px-5 text-[15px] font-semibold tracking-tight text-foreground no-underline")
+              .children(Icon(h, "logo", "size-5"), "Vault"),
+            h.nav.attr("aria-label", "Sections").class("flex flex-1 flex-col gap-1 overflow-y-auto px-3 pb-3").children(
               h.p.class("m-0 px-2 pt-1 pb-1 text-xs font-medium text-muted-foreground").children("Projects"),
               AsyncResult.match(h.queries.projects, {
-                onInitial: () => [0, 1, 2].map((i) => h.div.key(String(i)).class("flex h-7 items-center px-2.5").children(Skeleton(h, `h-3 ${["w-24", "w-16", "w-20"][i]}`))),
+                onInitial: () => [0, 1, 2].map((i) => h.div.key(String(i)).class("flex h-7 items-center gap-2 px-2.5").children(Skeleton(h, "size-4"), Skeleton(h, `h-3 ${["w-24", "w-16", "w-20"][i]}`))),
                 onFailure: () => h.p.class("m-0 px-2.5 py-1 text-xs text-destructive").children("Couldn't load projects"),
                 onSuccess: ({ value }) =>
                   value.length === 0
                     ? h.p.class("m-0 px-2.5 py-1 text-xs text-muted-foreground").children("No projects yet")
                     : value.map(({ project, count }) =>
-                  h.a.key(project)
-                    .attr("href", AppRoute.Project.href({ params: { project } }))
-                    .class(navLink(model.route._tag === "Project" && model.route.params.project === project))
-                    .children(
-                      Icon(h, "folder", "size-4 text-muted-foreground"),
-                      h.span.class("flex-1 truncate text-left").children(project),
-                      h.span.class("text-xs text-muted-foreground tabular-nums").children(String(count))
-                    )
-                )
+                      h.a.key(project)
+                        .attr("href", AppRoute.Project.href({ params: { project } }))
+                        .class(navLink(model.route._tag === "Project" && model.route.params.project === project))
+                        .children(
+                          Icon(h, "folder", "size-4 text-muted-foreground"),
+                          h.span.class("flex-1 truncate text-left").children(project),
+                          h.span.class("text-xs text-muted-foreground tabular-nums").children(String(count))
+                        ))
               }),
               h.button
                 .attr("type", "button")
@@ -137,6 +136,8 @@ export const App = Html.component({
               h.a.attr("href", AppRoute.Tokens.href()).class(navLink(model.route._tag === "Tokens")).children(Icon(h, "token", "size-4 text-muted-foreground"), "Tokens"),
               h.a.attr("href", AppRoute.Audit.href()).class(navLink(model.route._tag === "Audit")).children(Icon(h, "audit", "size-4 text-muted-foreground"), "Audit log")
             ),
+            AccountMenu(h, { email: me.email, open: model.accountOpen, loggingOut: h.isRunning(Logout) })
+          ),
             h.main.class("min-w-0 flex-1 p-5 md:p-8").children(
               h.div.class("mx-auto max-w-5xl").children(
                 AppRoute.match(model.route, {
@@ -161,7 +162,6 @@ export const App = Html.component({
                 })
               )
             )
-          )
         )
         })
     })
@@ -172,7 +172,7 @@ const LoginScreen = (h: Html.H<typeof AppMessage.Type>) =>
     h.div.class("flex w-full max-w-sm flex-col gap-5 rounded-xl border bg-card p-7 shadow-sm").children(
       h.div.class("flex flex-col gap-1.5").children(
         h.div.class("mb-2 grid size-11 place-items-center rounded-full bg-muted").children(Icon(h, "logo", "size-5")),
-        h.h1.class("m-0 text-xl font-semibold tracking-tight").children("vault"),
+        h.h1.class("m-0 text-xl font-semibold tracking-tight").children("Vault"),
         h.p.class("m-0 text-[13px] text-muted-foreground").children("Secrets for madsnylund.no projects. Sign in with your Google account.")
       ),
       // `rel="external"` makes the router leave this GET form alone, so the browser does a full load of /auth/login.
@@ -182,25 +182,71 @@ const LoginScreen = (h: Html.H<typeof AppMessage.Type>) =>
     )
   )
 
+/** The sidebar footer: avatar and email; a click opens a popover with Log out. */
+const AccountMenu = (
+  h: Html.H<typeof AppMessage.Type>,
+  options: { readonly email: string; readonly open: boolean; readonly loggingOut: boolean }
+) =>
+  h.div.class("border-t p-3").children(
+    Popover(h, {
+      props: { open: options.open, side: "top", align: "start", sideOffset: 8 },
+      onEmit: {
+        RequestedOpen: () => AppMessage.RequestedOpenAccount(),
+        RequestedClose: () => AppMessage.RequestedCloseAccount(),
+        Settled: () => undefined
+      },
+      view: (popover) =>
+        h.div(
+          popover.trigger({
+            element: h.button.class(
+              "flex w-full cursor-pointer items-center gap-2.5 rounded-md border-0 bg-transparent p-1.5 text-left text-[13px] text-foreground hover:bg-accent data-[popup-open]:bg-accent"
+            )
+          }).attr("aria-label", `Account: ${options.email}`).children(
+            UserAvatar(h, options.email),
+            h.span.class("min-w-0 flex-1 truncate").children(options.email)
+          ),
+          popover.portal(h.div)?.children(
+            PopoverPositioner(h, popover).children(
+              PopoverPopup(h, popover, { class: "w-56" }).children(
+                h.div.class("flex items-center gap-2.5").children(
+                  UserAvatar(h, options.email),
+                  h.div.class("min-w-0").children(
+                    PopoverTitle(h, popover, { class: "truncate text-[13px]" }).children(options.email),
+                    PopoverDescription(h, popover, { class: "text-xs" }).children("Signed in with Google")
+                  )
+                ),
+                Button(h, { variant: "outline", size: "sm", class: "mt-3 w-full", loading: options.loggingOut, onPress: AppMessage.PressedLogout() })
+                  .children(Icon(h, "logout"), "Log out")
+              )
+            )
+          )
+        )
+    })
+  )
+
+const UserAvatar = (h: Html.H<typeof AppMessage.Type>, email: string) =>
+  Avatar(h, {
+    key: `avatar-${email}`,
+    view: (avatar) => AvatarRoot(h, avatar, { size: "sm" }).children(AvatarFallback(h, avatar)?.children(email.slice(0, 1).toUpperCase()))
+  })
+
 /** The signed-in layout with placeholders, shown while the session loads. */
 const ShellSkeleton = (h: Html.H<typeof AppMessage.Type>) =>
-  h.div.attrs({ role: "status", "aria-label": "Loading" }).class("flex min-h-screen flex-col").children(
-    h.header.class("flex h-13 items-center justify-between border-b px-5").children(
-      h.div.class("flex items-center gap-2").children(Skeleton(h, "size-5 rounded-md"), Skeleton(h, "h-4 w-12")),
-      h.div.class("flex items-center gap-3").children(Skeleton(h, "h-3 w-36"), Skeleton(h, "h-7 w-20 rounded-sm"))
-    ),
-    h.div.class("flex flex-1 flex-col md:flex-row").children(
-      h.nav.class("flex flex-col gap-1 border-b p-3 md:w-56 md:border-r md:border-b-0").children(
+  h.div.attrs({ role: "status", "aria-label": "Loading" }).class("flex min-h-screen flex-col md:flex-row").children(
+    h.aside.class("flex shrink-0 flex-col border-b md:h-screen md:w-60 md:border-r md:border-b-0").children(
+      h.div.class("flex h-14 items-center gap-2 px-5").children(Skeleton(h, "size-5 rounded-md"), Skeleton(h, "h-4 w-12")),
+      h.div.class("flex flex-1 flex-col gap-1 px-3 pb-3").children(
         Skeleton(h, "mx-2 mt-1 mb-2 h-3 w-16"),
         ["w-24", "w-16", "w-20", "w-24"].map((w, i) => h.div.key(String(i)).class("flex h-7 items-center gap-2 px-2.5").children(Skeleton(h, "size-4"), Skeleton(h, `h-3 ${w}`))),
         Skeleton(h, "mx-2 mt-5 mb-2 h-3 w-14"),
         ["w-14", "w-20"].map((w, i) => h.div.key(`a${i}`).class("flex h-7 items-center gap-2 px-2.5").children(Skeleton(h, "size-4"), Skeleton(h, `h-3 ${w}`)))
       ),
-      h.main.class("min-w-0 flex-1 p-5 md:p-8").children(
-        h.div.class("mx-auto flex max-w-5xl flex-col gap-5").children(
-          h.div.class("flex flex-col gap-2").children(Skeleton(h, "h-6 w-40"), Skeleton(h, "h-3.5 w-80")),
-          Skeleton(h, "h-64 w-full rounded-lg")
-        )
+      h.div.class("flex items-center gap-2.5 border-t p-4").children(Skeleton(h, "size-7 rounded-full"), Skeleton(h, "h-3 w-32"))
+    ),
+    h.main.class("min-w-0 flex-1 p-5 md:p-8").children(
+      h.div.class("mx-auto flex max-w-5xl flex-col gap-5").children(
+        h.div.class("flex flex-col gap-2").children(Skeleton(h, "h-6 w-40"), Skeleton(h, "h-3.5 w-80")),
+        Skeleton(h, "h-64 w-full rounded-lg")
       )
     )
   )
@@ -219,10 +265,7 @@ const NewProjectDialog = (
           DialogPopup(h, dialog, { size: "sm" }).children(
             draft &&
               h.form.class("flex flex-col gap-4").on("submit", AppMessage.SubmittedNewProject()).children(
-                DialogHeader(h).children(
-                  DialogTitle(h, dialog).children("New project"),
-                  DialogDescription(h, dialog).children("A project is created by its first secret. Name it, then add secrets.")
-                ),
+                DialogHeader(h).children(DialogTitle(h, dialog).children("New project")),
                 h.label.class(labelClass).children(
                   "Project name",
                   Input(h, {

@@ -92,7 +92,7 @@ export class RevokeToken extends UiHttpApi.CommandService<RevokeToken>()("vault/
 
 export class Logout extends UiHttpApi.CommandService<Logout>()("vault/Logout", { ...base, endpoint: "logout" }) {}
 
-/** Every Query and Command of the app, built on one `VaultClient`. Hosts add only an `HttpClient`. */
+/** Every Query and Command of the app, plus the `VaultClient` they share. Hosts add only an `HttpClient`. */
 export const VaultLayer = Layer.mergeAll(
   GetMe.layer,
   ListProjects.layer,
@@ -105,4 +105,4 @@ export const VaultLayer = Layer.mergeAll(
   CreateAgentToken.layer,
   RevokeToken.layer,
   Logout.layer
-).pipe(Layer.provide(VaultClient.layer))
+).pipe(Layer.provideMerge(VaultClient.layer))

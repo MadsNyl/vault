@@ -1,9 +1,9 @@
-import { Cause, Effect, Schema } from "effect"
+import { Cause, Effect, Exit, Schema } from "effect"
 import { notify, ToastProvider } from "../toast.ts"
 import { AsyncResult } from "effect/reactivity"
-import { Command, Head, UiSchema } from "effect/ui"
+import { Command, Component, Head, UiSchema, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { AlertDialog, Dialog } from "effect/ui/kit"
+import { AlertDialog, Dialog, Tooltip } from "effect/ui/kit"
 import {
   AlertDialogBackdrop,
   AlertDialogDescription,
@@ -17,58 +17,118 @@ import { Button } from "#ui/button"
 import { DialogBackdrop, DialogDescription, DialogFooter, DialogHeader, DialogPopup, DialogTitle, DialogViewport } from "#ui/dialog"
 import { Input, inputVariants } from "#ui/input"
 import { errorText, formatTime } from "#shared/domain"
-import { SetSecret, DeleteSecret } from "#shared/queries"
-import { revealCommand, SecretsLogic, SecretsMessage } from "#shared/logic/secrets"
-import { Icon, type IconName } from "../icons.ts"
+import { AuditTag, DeleteSecret, SetSecret, VaultClient } from "#shared/queries"
+import { SecretsLogic, SecretsMessage } from "#shared/logic/secrets"
+import { TooltipArrow, TooltipPopup, TooltipPositioner, type TooltipParts } from "#ui/tooltip"
+import { Icon } from "../icons.ts"
 import { barWidth, Cols, EmptyState, labelClass, mono, PageHeader, Skeleton, TableSkeleton, tableClass, tdClass, thClass } from "../view.ts"
 
-// Web-only: copying needs the browser clipboard, so the host adds it.
+// Web-only: the clipboard and tooltips live in the browser host.
 const WebMessage = UiSchema.TaggedEnum({
-  PressedCopy: { name: Schema.String },
+  // Click on a value: show it and copy it; click again to hide it.
+  ClickedValue: { name: Schema.String },
   Copied: { name: Schema.String },
-  // Pointer over or focus on a masked value shows it; leaving hides it again.
-  EnteredValue: { name: Schema.String },
-  LeftValue: { name: Schema.String }
+  RevealedValue: { name: Schema.String, value: Schema.String, copied: Schema.Boolean },
+  FailedReveal: { reason: Schema.String },
+  OpenedTip: { id: Schema.String },
+  ClosedTip: { id: Schema.String }
 })
 
+/** Copies a value already in the page. `writeText` runs inside the click listener, while it has user activation. */
 const CopyValue = Command.make(
   "vault/CopyValue",
   { args: { name: Schema.String, value: Schema.String } },
-  // `writeText` runs inside the click listener, while it still has user activation.
   ({ name, value }) =>
     Effect.tryPromise(() => navigator.clipboard.writeText(value)).pipe(
       Effect.match({
         onSuccess: () => WebMessage.Copied({ name }),
-        onFailure: () => SecretsMessage.Failed({ reason: "Couldn't write to the clipboard" })
+        onFailure: () => WebMessage.FailedReveal({ reason: "Couldn't write to the clipboard" })
       })
     )
 )
 
-const COLS = ["w-[30%]", "", "w-48", "w-32"]
+/**
+ * Reads a value and copies it in one click. The clipboard write starts at once, inside
+ * the click (Safari requires that), with a promise the browser fills in when the value arrives.
+ */
+class RevealAndCopy extends Command.Service<RevealAndCopy>()("vault/RevealAndCopy", {
+  args: { project: Schema.String, name: Schema.String },
+  success: WebMessage,
+  invalidates: () => [AuditTag]
+}) {
+  static readonly layer = this.toLayer(Effect.gen(function*() {
+    const client = yield* VaultClient
+    return ({ project, name }) =>
+      Effect.suspend(() => {
+        const read = Effect.runPromiseExit(client.vault.reveal({ params: { project, name } }))
+        const blob = read.then((exit) =>
+          Exit.isSuccess(exit) ? new Blob([exit.value.value], { type: "text/plain" }) : Promise.reject(new Error("read failed"))
+        )
+        const copied = navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]).then(() => true, () => false)
+        return Effect.gen(function*() {
+          const exit = yield* Effect.promise(() => read)
+          if (Exit.isFailure(exit)) return WebMessage.FailedReveal({ reason: errorText(Cause.squash(exit.cause)) })
+          return WebMessage.RevealedValue({ name, value: exit.value.value, copied: yield* Effect.promise(() => copied) })
+        })
+      })
+  }))
+}
+
+const COLS = ["w-[30%]", "", "w-48", "w-24"]
 const HEADERS = ["Name", "Value", "Updated", ""]
 
-/** A ghost icon button with a tooltip and an accessible name. */
-const IconButton = <Msg>(h: Html.H<Msg>, icon: IconName, label: string, onPress: Msg, danger = false) =>
-  Button(h, { variant: "ghost", size: "icon-sm", class: danger ? "text-destructive hover:text-destructive" : "", onPress })
-    .attrs({ "aria-label": label, title: label })
-    .children(Icon(h, icon))
+/** Wraps a trigger with a tooltip whose open state lives in the page Model under `id`. */
+const Tip = (
+  h: Html.H<typeof WebMessage.Type | typeof SecretsMessage.Type>,
+  options: {
+    readonly id: string
+    readonly open: boolean
+    readonly label: string
+    readonly trigger: (tooltip: TooltipParts) => View.Content<typeof WebMessage.Type | typeof SecretsMessage.Type>
+  }
+) =>
+  Tooltip(h, {
+    props: { open: options.open, sideOffset: 6 },
+    onEmit: {
+      RequestedOpen: () => WebMessage.OpenedTip({ id: options.id }),
+      RequestedClose: () => WebMessage.ClosedTip({ id: options.id })
+    },
+    view: (tooltip) =>
+      h.span.class("inline-flex max-w-full").children(
+        options.trigger(tooltip),
+        TooltipPositioner(h, tooltip).children(TooltipPopup(h, tooltip).children(TooltipArrow(h, tooltip), options.label))
+      )
+  })
 
 export const SecretsPage = Html.component(SecretsLogic, {
   message: WebMessage,
-  model: Schema.Struct({ shown: Schema.NullOr(Schema.String) })
+  model: Schema.Struct({
+    /** The value on display; the others stay masked even once fetched. */
+    shown: Schema.NullOr(Schema.String),
+    tip: Schema.NullOr(Schema.String)
+  })
 }).make({
-  init: () => ({ shown: null }),
+  init: () => ({ shown: null, tip: null }),
   update: {
-    EnteredValue: ($, { name }) =>
-      $.model.revealed[name] !== undefined
-        ? $.evolve({ shown: name })
-        : $.evolve({ shown: name }).run(revealCommand($.props.project, name)),
-    LeftValue: ($, { name }) => ($.model.shown === name ? $.evolve({ shown: null }) : $.model),
-    PressedCopy: ($, { name }) => {
+    ClickedValue: ($, { name }) => {
+      if ($.model.shown === name) return $.evolve({ shown: null })
       const value = $.model.revealed[name]
-      return value === undefined ? $.model : $.run(CopyValue.make({ name, value }))
+      return value !== undefined
+        ? $.evolve({ shown: name }).run(CopyValue.make({ name, value }))
+        : $.evolve({ shown: name }).run(RevealAndCopy.make({ project: $.props.project, name }))
     },
-    Copied: ($, { name }) => $.send(ToastProvider, notify(`copy-${name}`, "info", `Copied ${name}`)),
+    RevealedValue: ($, { name, value, copied }) =>
+      $.evolve({ revealed: (r) => ({ ...r, [name]: value }) }).send(
+        ToastProvider,
+        copied
+          ? notify(`copy-${name}`, "success", `Copied ${name}`)
+          : notify(`copy-${name}`, "info", `Showing ${name}`, "Couldn't copy it to the clipboard.")
+      ),
+    FailedReveal: ($, { reason }) =>
+      $.evolve({ shown: null }).send(ToastProvider, notify("reveal-error", "error", "Couldn't reveal the value", reason)),
+    OpenedTip: ($, { id }) => $.evolve({ tip: id }),
+    ClosedTip: ($, { id }) => ($.model.tip === id ? $.evolve({ tip: null }) : $.model),
+    Copied: ($, { name }) => $.send(ToastProvider, notify(`copy-${name}`, "success", `Copied ${name}`)),
     // These run after the shared logic's handlers for the same messages.
     SucceededSave: ($, { name }) =>
       $.send(ToastProvider, notify(`save-${name}`, "success", `Saved ${name}`, `in ${$.props.project}`)),
@@ -83,7 +143,7 @@ export const SecretsPage = Html.component(SecretsLogic, {
     const project = h.props.project
     return h.section.class("flex flex-col gap-5").children(
       h.div.class("flex items-end justify-between gap-4").children(
-        PageHeader(h, project, "Hover over a value to show it. The first look at each value is logged."),
+        PageHeader(h, project, "Click a value to reveal and copy it. Every first look at a value is logged."),
         Button(h, { onPress: SecretsMessage.RequestedNew() }).children(Icon(h, "add"), "New secret")
       ),
       AsyncResult.match(h.queries.secrets, {
@@ -96,7 +156,7 @@ export const SecretsPage = Html.component(SecretsLogic, {
               Skeleton(h, `h-3.5 ${barWidth(row, ["w-40", "w-28", "w-48", "w-32", "w-36"])}`),
               Skeleton(h, "h-3.5 w-20"),
               h.div.class("flex flex-col gap-1.5").children(Skeleton(h, "h-3 w-28"), Skeleton(h, "h-3 w-36")),
-              h.div.class("flex justify-end gap-1").children(Skeleton(h, "size-7"), Skeleton(h, "size-7"), Skeleton(h, "size-7"))
+              h.div.class("flex justify-end gap-1").children(Skeleton(h, "size-7"), Skeleton(h, "size-7"))
             ]
           }),
         onFailure: ({ cause }) =>
@@ -123,21 +183,28 @@ export const SecretsPage = Html.component(SecretsLogic, {
                     const value = model.revealed[s.name]
                     return h.tr.key(s.name).children(
                       h.td.class(`${tdClass} ${mono} font-medium`).attr("title", s.name).children(s.name),
-                      h.td.class(`${tdClass} ${mono} max-w-[28rem]`).children(
-                        h.div
-                          .attrs({ tabindex: "0", "aria-label": `Value of ${s.name}, hover or focus to show` })
-                          .class("cursor-default truncate rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/40")
-                          .on("pointerenter", WebMessage.EnteredValue({ name: s.name }))
-                          .on("focus", WebMessage.EnteredValue({ name: s.name }))
-                          .on("pointerleave", WebMessage.LeftValue({ name: s.name }))
-                          .on("blur", WebMessage.LeftValue({ name: s.name }))
-                          .children(
-                            model.shown === s.name && value !== undefined
-                              ? h.code.class("select-all").attr("title", value).children(value)
-                              : h.span.class("text-muted-foreground tracking-widest").children(
-                                model.shown === s.name ? "loading…" : "••••••••"
+                      h.td.class(`${tdClass} ${mono}`).children(
+                        Tip(h, {
+                          id: `value:${s.name}`,
+                          open: model.tip === `value:${s.name}`,
+                          label: model.shown === s.name ? "Click to hide" : "Click to reveal and copy",
+                          trigger: (tooltip) =>
+                            tooltip.trigger(h.button)
+                              .attrs({ type: "button", "aria-label": `${model.shown === s.name ? "Hide" : "Reveal and copy"} ${s.name}` })
+                              .class("group block max-w-full cursor-pointer truncate rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40")
+                              .on("click", WebMessage.ClickedValue({ name: s.name }))
+                              .children(
+                                model.shown === s.name
+                                  ? value !== undefined
+                                    ? h.code.children(value)
+                                    : h.span.class("text-muted-foreground").children("loading…")
+                                  : [
+                                    h.span.key("dots").class("tracking-widest text-muted-foreground group-hover:hidden group-focus-visible:hidden").children("••••••••••••"),
+                                    // A stand-in, not the value: nothing is fetched until the click.
+                                    h.span.key("blur").class("hidden select-none blur-[5px] group-hover:inline group-focus-visible:inline").attr("aria-hidden", "true").children("k3Xq9vR2mT7wL8pZ4nB6")
+                                  ]
                               )
-                          )
+                        })
                       ),
                       h.td.class(`${tdClass} text-xs text-muted-foreground whitespace-nowrap`).children(
                         formatTime(s.updatedAt),
@@ -146,12 +213,30 @@ export const SecretsPage = Html.component(SecretsLogic, {
                       ),
                       h.td.class(`${tdClass} whitespace-nowrap text-right`).children(
                         h.div.class("inline-flex gap-1").children(
-                          // Copy needs the value, so it appears once the value has been shown.
-                          value !== undefined
-                            ? IconButton(h, "copy", `Copy ${s.name}`, WebMessage.PressedCopy({ name: s.name }))
-                            : h.span.class("inline-block size-7"),
-                          IconButton(h, "edit", `Edit ${s.name}`, SecretsMessage.RequestedEdit({ name: s.name })),
-                          IconButton(h, "delete", `Delete ${s.name}`, SecretsMessage.RequestedDelete({ name: s.name }), true)
+                          Tip(h, {
+                            id: `edit:${s.name}`,
+                            open: model.tip === `edit:${s.name}`,
+                            label: "Edit",
+                            trigger: (tooltip) =>
+                              Button(h, { element: tooltip.trigger(h.button), variant: "ghost", size: "icon-sm", onPress: SecretsMessage.RequestedEdit({ name: s.name }) })
+                                .attr("aria-label", `Edit ${s.name}`)
+                                .children(Icon(h, "edit"))
+                          }),
+                          Tip(h, {
+                            id: `delete:${s.name}`,
+                            open: model.tip === `delete:${s.name}`,
+                            label: "Delete",
+                            trigger: (tooltip) =>
+                              Button(h, {
+                                element: tooltip.trigger(h.button),
+                                variant: "ghost",
+                                size: "icon-sm",
+                                class: "text-destructive hover:text-destructive",
+                                onPress: SecretsMessage.RequestedDelete({ name: s.name })
+                              })
+                                .attr("aria-label", `Delete ${s.name}`)
+                                .children(Icon(h, "delete"))
+                          })
                         )
                       )
                     )
@@ -246,4 +331,4 @@ export const SecretsPage = Html.component(SecretsLogic, {
       })
     )
   }
-})
+}).pipe(Component.provide(RevealAndCopy.layer))
