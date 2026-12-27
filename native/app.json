@@ -1,0 +1,18 @@
+{
+  "expo": {
+    "name": "Vault",
+    "slug": "vault",
+    "owner": "madsnyl",
+    "scheme": "vault",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "bundleIdentifier": "no.madsnylund.vault",
+      "supportsTablet": true
+    },
+    "plugins": ["expo-web-browser", "expo-secure-store", "expo-status-bar"]
+  }
+}

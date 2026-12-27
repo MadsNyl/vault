@@ -1,0 +1,3 @@
+[install]
+# Flat node_modules: Metro (the iPhone app) resolves through it reliably.
+linker = "hoisted"

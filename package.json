@@ -24,5 +24,8 @@
     "tailwindcss": "^4.3.5",
     "typescript": "^5",
     "vite": "^8"
-  }
+  },
+  "workspaces": [
+    "native"
+  ]
 }

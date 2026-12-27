@@ -3,12 +3,13 @@
 Web UI for the secrets store (`../secrets`): log in with Google, browse projects,
 reveal/copy, add, edit and delete secrets, manage agent tokens, read the audit log.
 Effect 4.2 full stack: `effect/ui` + [effectcn](https://www.effectcn.com) in the browser,
-`HttpApi` shared between browser and Worker. Live at https://vault.madsnylund.no,
-deployed by `../infra` (`src/projects/vault.ts`) as one Cloudflare Worker + assets.
+`HttpApi` shared between browser and Worker, and an iPhone app on `@effect/ui-native`
+(Expo) in `native/`. Live at https://vault.madsnylund.no, deployed by `../infra`
+(`src/projects/vault.ts`) as one Cloudflare Worker + assets.
 
 ## Layout
 
-- `src/shared/` — host-neutral, reused by a future iPhone app (`@effect/ui-native`):
+- `src/shared/` — host-neutral, used by both the web app and `native/`:
   `domain.ts` (schemas, errors), `api.ts` (`VaultApi`), `queries.ts` (UiHttpApi
   Queries/Commands + `VaultLayer`), `logic/` (component logic via `Component.define(...).logic`).
 - `src/web/` — browser host: `main.ts`, `App.ts` (shell, routes, login), `pages/`
@@ -19,6 +20,11 @@ deployed by `../infra` (`src/projects/vault.ts`) as one Cloudflare Worker + asse
   HttpOnly `vault_session` cookie; `/auth/*` runs the login through the secrets
   service's Google flow (`WEB_RETURN_URLS` there must list our callback).
   Everything else is static assets (SPA fallback).
+
+- `native/` — iPhone app (Expo SDK 58, a workspace of this repo). Screens in
+  `src/screens/` finish the shared logic with `Native.component(Logic, …)`; `session.ts`
+  holds the PKCE Google login (via the secrets service, return URL `vault://auth` or
+  Expo Go's `exp://…`), the Keychain token (expo-secure-store) and the bearer HTTP client.
 
 ## Conventions
 
@@ -34,8 +40,15 @@ deployed by `../infra` (`src/projects/vault.ts`) as one Cloudflare Worker + asse
 - Add effectcn components: `bunx --bun shadcn@4.23.1 add @effectcn/<name>` (always the `@effectcn/` prefix).
 
 ```sh
-bun install
+bun install        # hoisted node_modules (bunfig.toml): one `effect` for web and native
 bun run dev        # UI on :5173, /api and /auth proxied to the deployed Worker
 bun test           # Worker tests with a fake secrets service
 bun run typecheck && bun run build
+cd native && bunx expo start --lan   # open in Expo Go on the phone (same Wi-Fi)
+cd native && bunx tsc --noEmit -p .
 ```
+
+Shared logic can't take host-only props or queries; a native screen adds its own
+model fields and subscriptions (e.g. the colour scheme) instead. Release builds (EAS)
+use `sec run -p expo -- eas …` (`expo/EXPO_TOKEN`); installing on a device needs a
+paid Apple Developer account.
