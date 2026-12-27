@@ -88,7 +88,7 @@ const Tip = (
   }
 ) =>
   Tooltip(h, {
-    props: { open: options.open, sideOffset: 6 },
+    props: { open: options.open, sideOffset: 6, delay: 250 },
     onEmit: {
       RequestedOpen: () => WebMessage.OpenedTip({ id: options.id }),
       RequestedClose: () => WebMessage.ClosedTip({ id: options.id })
@@ -198,11 +198,7 @@ export const SecretsPage = Html.component(SecretsLogic, {
                                   ? value !== undefined
                                     ? h.code.children(value)
                                     : h.span.class("text-muted-foreground").children("loading…")
-                                  : [
-                                    h.span.key("dots").class("tracking-widest text-muted-foreground group-hover:hidden group-focus-visible:hidden").children("••••••••••••"),
-                                    // A stand-in, not the value: nothing is fetched until the click.
-                                    h.span.key("blur").class("hidden select-none blur-[5px] group-hover:inline group-focus-visible:inline").attr("aria-hidden", "true").children("k3Xq9vR2mT7wL8pZ4nB6")
-                                  ]
+                                  : h.span.class("tracking-widest text-muted-foreground group-hover:text-foreground group-focus-visible:text-foreground").children("••••••••••••")
                               )
                         })
                       ),
