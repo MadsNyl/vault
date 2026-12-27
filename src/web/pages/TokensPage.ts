@@ -20,7 +20,11 @@ import { Input } from "#ui/input"
 import { errorText, formatTime } from "#shared/domain"
 import { TokensLogic, TokensMessage } from "#shared/logic/tokens"
 import { CreateAgentToken, RevokeToken } from "#shared/queries"
-import { Cols, labelClass, mono, Muted, PageHeader, tableClass, tdClass, thClass } from "../view.ts"
+import { Icon } from "../icons.ts"
+import { barWidth, Cols, EmptyState, labelClass, mono, PageHeader, Skeleton, TableSkeleton, tableClass, tdClass, thClass } from "../view.ts"
+
+const COLS = ["w-[22%]", "w-20", "", "w-24", "w-36", "w-36", "w-16"]
+const HEADERS = ["Name", "Kind", "Projects", "Access", "Last used", "Expires", ""]
 
 export const TokensPage = Html.component(TokensLogic).make({
   update: {
@@ -34,18 +38,39 @@ export const TokensPage = Html.component(TokensLogic).make({
     h.section.class("flex flex-col gap-5").children(
       h.div.class("flex items-end justify-between gap-4").children(
         PageHeader(h, "Tokens", "Login sessions and agent tokens. Agents use a token as SEC_TOKEN with the sec CLI."),
-        Button(h, { onPress: TokensMessage.RequestedCreate() }).children("New agent token")
+        Button(h, { onPress: TokensMessage.RequestedCreate() }).children(Icon(h, "add"), "New agent token")
       ),
       AsyncResult.match(h.queries.tokens, {
-        onInitial: () => Muted(h, "Loading…"),
-        onFailure: ({ cause }) => Muted(h, `Couldn't load tokens: ${errorText(Cause.squash(cause))}`),
+        onInitial: () =>
+          TableSkeleton(h, {
+            minWidth: "min-w-[860px]",
+            cols: COLS,
+            headers: HEADERS,
+            rows: 3,
+            cells: (row) => [
+              h.div.class("flex flex-col gap-1.5").children(Skeleton(h, `h-3.5 ${barWidth(row, ["w-32", "w-24", "w-40"])}`), Skeleton(h, "h-3 w-20")),
+              Skeleton(h, "h-3.5 w-12"),
+              Skeleton(h, `h-3.5 ${barWidth(row, ["w-16", "w-28", "w-20"])}`),
+              Skeleton(h, "h-3.5 w-16"),
+              Skeleton(h, "h-3 w-24"),
+              Skeleton(h, "h-3 w-24"),
+              h.div.class("flex justify-end").children(Skeleton(h, "size-7"))
+            ]
+          }),
+        onFailure: ({ cause }) =>
+          EmptyState(h, { icon: "alert", tone: "error", title: "Couldn't load tokens", description: errorText(Cause.squash(cause)) }),
         onSuccess: ({ value: tokens }) =>
-          h.div.class("overflow-x-auto rounded-lg border").children(
+          tokens.length === 0
+            ? EmptyState(h, {
+              icon: "token",
+              title: "No tokens",
+              description: "Create a scoped agent token for CI or an agent; it uses it as SEC_TOKEN.",
+              action: Button(h, { variant: "outline", onPress: TokensMessage.RequestedCreate() }).children(Icon(h, "add"), "New agent token")
+            })
+            : h.div.class("overflow-x-auto rounded-lg border").children(
             h.table.class(`${tableClass} min-w-[860px]`).children(
-              Cols(h, ["w-[22%]", "w-20", "", "w-24", "w-36", "w-36", "w-24"]),
-              h.thead(
-                h.tr(["Name", "Kind", "Projects", "Access", "Last used", "Expires", ""].map((t) => h.th.class(thClass).children(t)))
-              ),
+              Cols(h, COLS),
+              h.thead(h.tr(HEADERS.map((t) => h.th.class(thClass).children(t)))),
               h.tbody(
                 tokens.map((t) =>
                   h.tr.key(t.id).children(
@@ -56,8 +81,9 @@ export const TokensPage = Html.component(TokensLogic).make({
                     h.td.class(`${tdClass} text-xs text-muted-foreground whitespace-nowrap`).children(formatTime(t.lastUsedAt)),
                     h.td.class(`${tdClass} text-xs text-muted-foreground whitespace-nowrap`).children(formatTime(t.expiresAt)),
                     h.td.class(`${tdClass} text-right`).children(
-                      Button(h, { variant: "ghost", size: "sm", class: "text-destructive", onPress: TokensMessage.RequestedRevoke({ id: t.id }) })
-                        .children("Revoke")
+                      Button(h, { variant: "ghost", size: "icon-sm", class: "text-destructive hover:text-destructive", onPress: TokensMessage.RequestedRevoke({ id: t.id }) })
+                        .attrs({ "aria-label": `Revoke ${t.name}`, title: `Revoke ${t.name}` })
+                        .children(Icon(h, "delete"))
                     )
                   )
                 )

@@ -26,6 +26,11 @@ deployed by `../infra` (`src/projects/vault.ts`) as one Cloudflare Worker + asse
 - New screen: logic in `src/shared/logic/`, view in `src/web/pages/` with
   `Html.component(Logic, { message, model })` for web-only additions (e.g. clipboard).
 - Values are only fetched by `RevealSecret` (a Command, never cached); every reveal is audit-logged.
+- Icons: Hugeicons free set (`@hugeicons/core-free-icons`, MIT) via `Icon(h, name)` in
+  `src/web/icons.ts`; add an icon by importing it there and naming it in `icons`.
+- Every query view has three states: a skeleton that copies the real layout
+  (`TableSkeleton` with the page's `COLS`/`HEADERS`, so nothing shifts), an
+  `EmptyState` with an icon, and an error `EmptyState`. Feedback for changes is a toast.
 - Add effectcn components: `bunx --bun shadcn@4.23.1 add @effectcn/<name>` (always the `@effectcn/` prefix).
 
 ```sh

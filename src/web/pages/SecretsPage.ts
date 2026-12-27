@@ -19,7 +19,8 @@ import { Input, inputVariants } from "#ui/input"
 import { errorText, formatTime } from "#shared/domain"
 import { SetSecret, DeleteSecret } from "#shared/queries"
 import { revealCommand, SecretsLogic, SecretsMessage } from "#shared/logic/secrets"
-import { Cols, labelClass, mono, Muted, PageHeader, tableClass, tdClass, thClass } from "../view.ts"
+import { Icon, type IconName } from "../icons.ts"
+import { barWidth, Cols, EmptyState, labelClass, mono, PageHeader, Skeleton, TableSkeleton, tableClass, tdClass, thClass } from "../view.ts"
 
 // Web-only: copying needs the browser clipboard, so the host adds it.
 const WebMessage = UiSchema.TaggedEnum({
@@ -42,6 +43,15 @@ const CopyValue = Command.make(
       })
     )
 )
+
+const COLS = ["w-[30%]", "", "w-48", "w-32"]
+const HEADERS = ["Name", "Value", "Updated", ""]
+
+/** A ghost icon button with a tooltip and an accessible name. */
+const IconButton = <Msg>(h: Html.H<Msg>, icon: IconName, label: string, onPress: Msg, danger = false) =>
+  Button(h, { variant: "ghost", size: "icon-sm", class: danger ? "text-destructive hover:text-destructive" : "", onPress })
+    .attrs({ "aria-label": label, title: label })
+    .children(Icon(h, icon))
 
 export const SecretsPage = Html.component(SecretsLogic, {
   message: WebMessage,
@@ -74,18 +84,40 @@ export const SecretsPage = Html.component(SecretsLogic, {
     return h.section.class("flex flex-col gap-5").children(
       h.div.class("flex items-end justify-between gap-4").children(
         PageHeader(h, project, "Hover over a value to show it. The first look at each value is logged."),
-        Button(h, { onPress: SecretsMessage.RequestedNew() }).children("New secret")
+        Button(h, { onPress: SecretsMessage.RequestedNew() }).children(Icon(h, "add"), "New secret")
       ),
       AsyncResult.match(h.queries.secrets, {
-        onInitial: () => Muted(h, "Loading…"),
-        onFailure: ({ cause }) => Muted(h, `Couldn't load secrets: ${errorText(Cause.squash(cause))}`),
+        onInitial: () =>
+          TableSkeleton(h, {
+            minWidth: "min-w-[720px]",
+            cols: COLS,
+            headers: HEADERS,
+            cells: (row) => [
+              Skeleton(h, `h-3.5 ${barWidth(row, ["w-40", "w-28", "w-48", "w-32", "w-36"])}`),
+              Skeleton(h, "h-3.5 w-20"),
+              h.div.class("flex flex-col gap-1.5").children(Skeleton(h, "h-3 w-28"), Skeleton(h, "h-3 w-36")),
+              h.div.class("flex justify-end gap-1").children(Skeleton(h, "size-7"), Skeleton(h, "size-7"), Skeleton(h, "size-7"))
+            ]
+          }),
+        onFailure: ({ cause }) =>
+          EmptyState(h, {
+            icon: "alert",
+            tone: "error",
+            title: "Couldn't load secrets",
+            description: errorText(Cause.squash(cause))
+          }),
         onSuccess: ({ value: secrets }) =>
           secrets.length === 0
-            ? Muted(h, "No secrets here yet.")
+            ? EmptyState(h, {
+              icon: "key",
+              title: `No secrets in ${project} yet`,
+              description: "Add the first one. Agents and deploys read it with sec get or sec run.",
+              action: Button(h, { variant: "outline", onPress: SecretsMessage.RequestedNew() }).children(Icon(h, "add"), "New secret")
+            })
             : h.div.class("overflow-x-auto rounded-lg border").children(
               h.table.class(`${tableClass} min-w-[720px]`).children(
-                Cols(h, ["w-[30%]", "", "w-48", "w-52"]),
-                h.thead(h.tr(["Name", "Value", "Updated", ""].map((t) => h.th.class(thClass).children(t)))),
+                Cols(h, COLS),
+                h.thead(h.tr(HEADERS.map((t) => h.th.class(thClass).children(t)))),
                 h.tbody(
                   secrets.map((s) => {
                     const value = model.revealed[s.name]
@@ -114,13 +146,12 @@ export const SecretsPage = Html.component(SecretsLogic, {
                       ),
                       h.td.class(`${tdClass} whitespace-nowrap text-right`).children(
                         h.div.class("inline-flex gap-1").children(
-                          value !== undefined &&
-                            Button(h, { variant: "ghost", size: "sm", onPress: WebMessage.PressedCopy({ name: s.name }) })
-                              .children("Copy"),
-                          Button(h, { variant: "ghost", size: "sm", onPress: SecretsMessage.RequestedEdit({ name: s.name }) })
-                            .children("Edit"),
-                          Button(h, { variant: "ghost", size: "sm", class: "text-destructive", onPress: SecretsMessage.RequestedDelete({ name: s.name }) })
-                            .children("Delete")
+                          // Copy needs the value, so it appears once the value has been shown.
+                          value !== undefined
+                            ? IconButton(h, "copy", `Copy ${s.name}`, WebMessage.PressedCopy({ name: s.name }))
+                            : h.span.class("inline-block size-7"),
+                          IconButton(h, "edit", `Edit ${s.name}`, SecretsMessage.RequestedEdit({ name: s.name })),
+                          IconButton(h, "delete", `Delete ${s.name}`, SecretsMessage.RequestedDelete({ name: s.name }), true)
                         )
                       )
                     )
