@@ -1,0 +1,204 @@
+import { Cause, Effect, Schema } from "effect"
+import { AsyncResult } from "effect/reactivity"
+import { Command, Head, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { AlertDialog, Dialog } from "effect/ui/kit"
+import {
+  AlertDialogBackdrop,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+  AlertDialogViewport
+} from "#ui/alert-dialog"
+import { Button } from "#ui/button"
+import { DialogBackdrop, DialogDescription, DialogFooter, DialogHeader, DialogPopup, DialogTitle, DialogViewport } from "#ui/dialog"
+import { Input, inputVariants } from "#ui/input"
+import { errorText, formatTime } from "#shared/domain"
+import { RevealSecret, SetSecret, DeleteSecret } from "#shared/queries"
+import { SecretsLogic, SecretsMessage } from "#shared/logic/secrets"
+import { ErrorBanner, labelClass, mono, Muted, PageHeader, tableClass, tdClass, thClass } from "../view.ts"
+
+// Web-only: copying needs the browser clipboard, so the host adds it.
+const WebMessage = UiSchema.TaggedEnum({
+  PressedCopy: { name: Schema.String },
+  Copied: { name: Schema.String },
+  ClearedCopied: {}
+})
+
+const CopyValue = Command.make(
+  "vault/CopyValue",
+  { args: { name: Schema.String, value: Schema.String } },
+  // `writeText` runs inside the click listener, while it still has user activation.
+  ({ name, value }) =>
+    Effect.tryPromise(() => navigator.clipboard.writeText(value)).pipe(
+      Effect.match({
+        onSuccess: () => WebMessage.Copied({ name }),
+        onFailure: () => SecretsMessage.Failed({ reason: "Couldn't write to the clipboard" })
+      })
+    )
+)
+
+const ClearCopied = Command.make("vault/ClearCopied", { args: {}, mode: "switch" }, () =>
+  Effect.as(Effect.sleep("1500 millis"), WebMessage.ClearedCopied()))
+
+export const SecretsPage = Html.component(SecretsLogic, {
+  message: WebMessage,
+  model: Schema.Struct({ copied: Schema.NullOr(Schema.String) })
+}).make({
+  init: () => ({ copied: null }),
+  update: {
+    PressedCopy: ($, { name }) => {
+      const value = $.model.revealed[name]
+      return value === undefined ? $.model : $.run(CopyValue.make({ name, value }))
+    },
+    Copied: ($, { name }) => $.evolve({ copied: name }).run(ClearCopied.make({})),
+    ClearedCopied: ($) => $.evolve({ copied: null })
+  },
+  head: ({ props }) => [Head.title(props.project)],
+  view: (h, model) => {
+    const project = h.props.project
+    return h.section.class("flex flex-col gap-5").children(
+      h.div.class("flex items-end justify-between gap-4").children(
+        PageHeader(h, project, "Secrets in this project. Values stay hidden until you reveal them; every reveal is logged."),
+        Button(h, { onPress: SecretsMessage.RequestedNew() }).children("New secret")
+      ),
+      ErrorBanner(h, model.error, SecretsMessage.DismissedError()),
+      AsyncResult.match(h.queries.secrets, {
+        onInitial: () => Muted(h, "Loading…"),
+        onFailure: ({ cause }) => Muted(h, `Couldn't load secrets: ${errorText(Cause.squash(cause))}`),
+        onSuccess: ({ value: secrets }) =>
+          secrets.length === 0
+            ? Muted(h, "No secrets here yet.")
+            : h.div.class("overflow-x-auto rounded-lg border").children(
+              h.table.class(tableClass).children(
+                h.thead(h.tr(["Name", "Value", "Updated", ""].map((t) => h.th.class(thClass).children(t)))),
+                h.tbody(
+                  secrets.map((s) => {
+                    const value = model.revealed[s.name]
+                    return h.tr.key(s.name).children(
+                      h.td.class(`${tdClass} ${mono} font-medium`).children(s.name),
+                      h.td.class(`${tdClass} ${mono} max-w-[28rem]`).children(
+                        value === undefined
+                          ? h.span.class("text-muted-foreground tracking-widest").children("••••••••")
+                          : h.code.class("block truncate select-all").attr("title", value).children(value)
+                      ),
+                      h.td.class(`${tdClass} text-xs text-muted-foreground whitespace-nowrap`).children(
+                        formatTime(s.updatedAt),
+                        h.br,
+                        s.updatedBy
+                      ),
+                      h.td.class(`${tdClass} whitespace-nowrap text-right`).children(
+                        h.div.class("inline-flex gap-1").children(
+                          value === undefined
+                            ? Button(h, {
+                              variant: "ghost",
+                              size: "sm",
+                              loading: h.isRunning(RevealSecret),
+                              onPress: SecretsMessage.RequestedReveal({ name: s.name })
+                            }).children("Reveal")
+                            : Button(h, { variant: "ghost", size: "sm", onPress: SecretsMessage.RequestedHide({ name: s.name }) })
+                              .children("Hide"),
+                          value !== undefined &&
+                            Button(h, { variant: "ghost", size: "sm", onPress: WebMessage.PressedCopy({ name: s.name }) })
+                              .children(model.copied === s.name ? "Copied" : "Copy"),
+                          Button(h, { variant: "ghost", size: "sm", onPress: SecretsMessage.RequestedEdit({ name: s.name }) })
+                            .children("Edit"),
+                          Button(h, { variant: "ghost", size: "sm", class: "text-destructive", onPress: SecretsMessage.RequestedDelete({ name: s.name }) })
+                            .children("Delete")
+                        )
+                      )
+                    )
+                  })
+                )
+              )
+            )
+      }),
+
+      // ---------- add / edit dialog ----------
+      Dialog(h, {
+        props: { open: model.editor !== null },
+        onEmit: {
+          RequestedOpen: () => undefined,
+          RequestedClose: () => SecretsMessage.RequestedCloseEditor(),
+          Settled: () => undefined
+        },
+        view: (dialog) =>
+          h.div.children(dialog.portal(h.div)?.children(
+            DialogBackdrop(h, dialog),
+            DialogViewport(h, dialog).children(
+              DialogPopup(h, dialog).children(
+                model.editor &&
+                  h.form.class("flex flex-col gap-4").on("submit", SecretsMessage.RequestedSave()).children(
+                    DialogHeader(h).children(
+                      DialogTitle(h, dialog).children(model.editor.mode === "new" ? "New secret" : `Edit ${model.editor.name}`),
+                      DialogDescription(h, dialog).children(
+                        model.editor.mode === "new"
+                          ? `Adds a secret to ${project}. Saving an existing name replaces its value.`
+                          : "Enter the new value. The old one is replaced when you save."
+                      )
+                    ),
+                    model.editor.mode === "new" &&
+                      h.label.class(labelClass).children(
+                        "Name",
+                        Input(h, {
+                          element: dialog.initialFocus(h.input),
+                          props: { value: model.editor.name },
+                          onUpdate: ({ value }) => SecretsMessage.ChangedDraftName({ name: value })
+                        }).attrs({ name: "name", placeholder: "API_TOKEN", autocomplete: "off", spellcheck: "false" }).class(mono)
+                      ),
+                    h.label.class(labelClass).children(
+                      "Value",
+                      h.textarea
+                        .class(inputVariants({ class: `h-28 py-2 ${mono}` }))
+                        .attrs({ name: "value", autocomplete: "off", spellcheck: "false" })
+                        .value(model.editor.value)
+                        .on("input", ({ value }) => SecretsMessage.ChangedDraftValue({ value }))
+                    ),
+                    model.editor.error !== null &&
+                      h.p.attr("role", "alert").class("m-0 text-[13px] text-destructive").children(model.editor.error),
+                    DialogFooter(h).children(
+                      Button(h, { element: dialog.close(h.button), variant: "outline" }).children("Cancel"),
+                      Button(h, { loading: h.isRunning(SetSecret), props: { type: "submit" } }).children("Save")
+                    )
+                  )
+              )
+            )
+          ))
+      }),
+
+      // ---------- delete confirmation ----------
+      AlertDialog(h, {
+        props: { open: model.confirmDelete !== null },
+        onEmit: {
+          RequestedOpen: () => undefined,
+          RequestedClose: () => SecretsMessage.CancelledDelete(),
+          Settled: () => undefined
+        },
+        view: (alert) =>
+          h.div.children(alert.portal(h.div)?.children(
+            AlertDialogBackdrop(h, alert),
+            AlertDialogViewport(h, alert).children(
+              AlertDialogPopup(h, alert).children(
+                AlertDialogHeader(h).children(
+                  AlertDialogTitle(h, alert).children(`Delete ${model.confirmDelete ?? ""}?`),
+                  AlertDialogDescription(h, alert).children(
+                    `It is removed from ${project} for good. Anything still reading it will fail.`
+                  )
+                ),
+                AlertDialogFooter(h).children(
+                  Button(h, { element: alert.close(h.button), variant: "outline" }).children("Cancel"),
+                  Button(h, {
+                    variant: "destructive",
+                    loading: h.isRunning(DeleteSecret),
+                    onPress: SecretsMessage.ConfirmedDelete()
+                  }).children("Delete")
+                )
+              )
+            )
+          ))
+      })
+    )
+  }
+})

@@ -1,0 +1,36 @@
+# vault
+
+Web UI for the secrets store (`../secrets`): log in with Google, browse projects,
+reveal/copy, add, edit and delete secrets, manage agent tokens, read the audit log.
+Effect 4.2 full stack: `effect/ui` + [effectcn](https://www.effectcn.com) in the browser,
+`HttpApi` shared between browser and Worker. Live at https://vault.madsnylund.no,
+deployed by `../infra` (`src/projects/vault.ts`) as one Cloudflare Worker + assets.
+
+## Layout
+
+- `src/shared/` — host-neutral, reused by a future iPhone app (`@effect/ui-native`):
+  `domain.ts` (schemas, errors), `api.ts` (`VaultApi`), `queries.ts` (UiHttpApi
+  Queries/Commands + `VaultLayer`), `logic/` (component logic via `Component.define(...).logic`).
+- `src/web/` — browser host: `main.ts`, `App.ts` (shell, routes, login), `pages/`
+  (views over the shared logic), `ui/` + `lib/cn.ts` (effectcn source, ours to edit),
+  `styles/` (theme tokens; theme set on `<html data-theme>` in `index.html`).
+- `src/server/` — Worker: `/api/*` implements `VaultApi` by forwarding to the
+  secrets service (service binding `SECRETS`) with the session token from the
+  HttpOnly `vault_session` cookie; `/auth/*` runs the login through the secrets
+  service's Google flow (`WEB_RETURN_URLS` there must list our callback).
+  Everything else is static assets (SPA fallback).
+
+## Conventions
+
+- Effect UI requires `exactOptionalPropertyTypes`; keep the tsconfig strict.
+- New screen: logic in `src/shared/logic/`, view in `src/web/pages/` with
+  `Html.component(Logic, { message, model })` for web-only additions (e.g. clipboard).
+- Values are only fetched by `RevealSecret` (a Command, never cached); every reveal is audit-logged.
+- Add effectcn components: `bunx --bun shadcn@4.23.1 add @effectcn/<name>` (always the `@effectcn/` prefix).
+
+```sh
+bun install
+bun run dev        # UI on :5173, /api and /auth proxied to the deployed Worker
+bun test           # Worker tests with a fake secrets service
+bun run typecheck && bun run build
+```

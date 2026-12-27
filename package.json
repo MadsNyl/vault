@@ -1,0 +1,27 @@
+{
+  "name": "vault",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "typecheck": "tsc",
+    "test": "bun test"
+  },
+  "imports": {
+    "#ui/*": "./src/web/ui/*.ts",
+    "#lib/*": "./src/web/lib/*.ts",
+    "#shared/*": "./src/shared/*.ts"
+  },
+  "dependencies": {
+    "effect": "4.2.2",
+    "tailwind-merge": "^3.7.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/bun": "latest",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5",
+    "vite": "^8"
+  }
+}

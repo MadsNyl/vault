@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en" data-theme="zinc">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>vault</title>
+    <script>
+      // Follow the system light/dark setting.
+      const dark = matchMedia("(prefers-color-scheme: dark)")
+      const apply = () => document.documentElement.classList.toggle("dark", dark.matches)
+      apply(); dark.addEventListener("change", apply)
+    </script>
+  </head>
+  <body class="bg-background text-foreground antialiased">
+    <div id="app"></div>
+    <script type="module" src="/src/web/main.ts"></script>
+  </body>
+</html>
