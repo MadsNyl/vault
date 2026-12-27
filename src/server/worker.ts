@@ -11,11 +11,15 @@ const seg = encodeURIComponent
 
 // ---------- API: every endpoint forwards to the secrets service with the session token ----------
 
+const withToken = <A, E, R>(httpEffect: Effect.Effect<A, E, R>, credential: Redacted.Redacted<string>) =>
+  Redacted.value(credential) === ""
+    ? Effect.fail(new NotLoggedIn({ message: "Not logged in" }))
+    : Effect.provideService(httpEffect, SessionToken, credential)
+
+// The web app's HttpOnly cookie, or the iPhone app's bearer token: both are secrets-service session tokens.
 const SessionLive = Layer.succeed(Session)({
-  cookie: (httpEffect, { credential }) =>
-    Redacted.value(credential) === ""
-      ? Effect.fail(new NotLoggedIn({ message: "Not logged in" }))
-      : Effect.provideService(httpEffect, SessionToken, credential)
+  cookie: (httpEffect, { credential }) => withToken(httpEffect, credential),
+  bearer: (httpEffect, { credential }) => withToken(httpEffect, credential)
 })
 
 const VaultHandlers = HttpApiBuilder.group(VaultApi, "vault", (handlers) =>

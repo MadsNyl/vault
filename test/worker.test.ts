@@ -55,6 +55,13 @@ describe("api", () => {
     expect(calls[0]!.headers.get("authorization")).toBe("Bearer sec_abc")
   })
 
+  test("accepts a bearer token (the iPhone app) as well as the cookie", async () => {
+    const { env, calls } = fakeEnv({ "GET /v1/whoami": () => Response.json(me) })
+    const res = await worker.fetch(new Request("https://vault.test/api/me", { headers: { authorization: "Bearer sec_app" } }), env)
+    expect(res.status).toBe(200)
+    expect(calls[0]!.headers.get("authorization")).toBe("Bearer sec_app")
+  })
+
   test("maps secrets-service statuses onto typed errors", async () => {
     const { env } = fakeEnv({
       "GET /v1/secrets/infra/A": () => Response.json({ error: "Token 'ci' cannot read project 'infra'" }, { status: 403 }),

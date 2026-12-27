@@ -21,13 +21,16 @@ export class SessionToken extends Context.Service<SessionToken, Redacted.Redacte
 export const SESSION_COOKIE = "vault_session"
 
 /**
- * The browser sends the cookie on its own, so clients need no implementation.
- * The Worker's implementation lives in `src/server`, out of the client bundle.
+ * The browser sends the cookie on its own; the iPhone app sends its token as a
+ * bearer header. Clients need no implementation. The Worker's lives in `src/server`.
  */
 export class Session extends HttpApiMiddleware.Service<Session, { provides: SessionToken; requires: never }>()(
   "vault/Session",
   {
-    security: { cookie: HttpApiSecurity.apiKey({ key: SESSION_COOKIE, in: "cookie" }) },
+    security: {
+      cookie: HttpApiSecurity.apiKey({ key: SESSION_COOKIE, in: "cookie" }),
+      bearer: HttpApiSecurity.bearer
+    },
     error: NotLoggedIn
   }
 ) {}
