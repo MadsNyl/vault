@@ -6,7 +6,6 @@ import { Html } from "effect/ui/html"
 import { AlertDialog, Dialog, Tooltip } from "effect/ui/kit"
 import {
   AlertDialogBackdrop,
-  AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogPopup,
@@ -14,7 +13,7 @@ import {
   AlertDialogViewport
 } from "#ui/alert-dialog"
 import { Button } from "#ui/button"
-import { DialogBackdrop, DialogDescription, DialogFooter, DialogHeader, DialogPopup, DialogTitle, DialogViewport } from "#ui/dialog"
+import { DialogBackdrop, DialogFooter, DialogHeader, DialogPopup, DialogTitle, DialogViewport } from "#ui/dialog"
 import { Input, inputVariants } from "#ui/input"
 import { errorText, formatTime } from "#shared/domain"
 import { AuditTag, DeleteSecret, SetSecret, VaultClient } from "#shared/queries"
@@ -258,12 +257,7 @@ export const SecretsPage = Html.component(SecretsLogic, {
                 model.editor &&
                   h.form.class("flex flex-col gap-4").on("submit", SecretsMessage.RequestedSave()).children(
                     DialogHeader(h).children(
-                      DialogTitle(h, dialog).children(model.editor.mode === "new" ? "New secret" : `Edit ${model.editor.name}`),
-                      DialogDescription(h, dialog).children(
-                        model.editor.mode === "new"
-                          ? `Adds a secret to ${project}. Saving an existing name replaces its value.`
-                          : "Enter the new value. The old one is replaced when you save."
-                      )
+                      DialogTitle(h, dialog).children(model.editor.mode === "new" ? "New secret" : `Edit ${model.editor.name}`)
                     ),
                     model.editor.mode === "new" &&
                       h.label.class(labelClass).children(
@@ -308,10 +302,7 @@ export const SecretsPage = Html.component(SecretsLogic, {
             AlertDialogViewport(h, alert).children(
               AlertDialogPopup(h, alert).children(
                 AlertDialogHeader(h).children(
-                  AlertDialogTitle(h, alert).children(`Delete ${model.confirmDelete ?? ""}?`),
-                  AlertDialogDescription(h, alert).children(
-                    `It is removed from ${project} for good. Anything still reading it will fail.`
-                  )
+                  AlertDialogTitle(h, alert).children(`Delete ${model.confirmDelete ?? ""}?`)
                 ),
                 AlertDialogFooter(h).children(
                   Button(h, { element: alert.close(h.button), variant: "outline" }).children("Cancel"),

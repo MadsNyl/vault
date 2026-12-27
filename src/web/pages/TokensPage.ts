@@ -6,7 +6,6 @@ import { Html } from "effect/ui/html"
 import { AlertDialog, Checkbox, Dialog } from "effect/ui/kit"
 import {
   AlertDialogBackdrop,
-  AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogPopup,
@@ -15,7 +14,7 @@ import {
 } from "#ui/alert-dialog"
 import { Button } from "#ui/button"
 import { CheckboxIndicator, CheckboxLabel, CheckboxRoot } from "#ui/checkbox"
-import { DialogBackdrop, DialogDescription, DialogFooter, DialogHeader, DialogPopup, DialogTitle, DialogViewport } from "#ui/dialog"
+import { DialogBackdrop, DialogFooter, DialogHeader, DialogPopup, DialogTitle, DialogViewport } from "#ui/dialog"
 import { Input } from "#ui/input"
 import { errorText, formatTime } from "#shared/domain"
 import { TokensLogic, TokensMessage } from "#shared/logic/tokens"
@@ -108,8 +107,7 @@ export const TokensPage = Html.component(TokensLogic).make({
                 model.created !== null
                   ? h.div.class("flex flex-col gap-4").children(
                     DialogHeader(h).children(
-                      DialogTitle(h, dialog).children("Token created"),
-                      DialogDescription(h, dialog).children("Copy it now. It isn't shown again; revoke and recreate it if lost.")
+                      DialogTitle(h, dialog).children("Copy your token now")
                     ),
                     h.code
                       .class(`block rounded-md border bg-muted px-3 py-2 break-all select-all ${mono}`)
@@ -119,8 +117,7 @@ export const TokensPage = Html.component(TokensLogic).make({
                   : model.draft &&
                     h.form.class("flex flex-col gap-4").on("submit", TokensMessage.RequestedSubmit()).children(
                       DialogHeader(h).children(
-                        DialogTitle(h, dialog).children("New agent token"),
-                        DialogDescription(h, dialog).children("Scoped to the projects you pick. Read-only unless you allow writes.")
+                        DialogTitle(h, dialog).children("New agent token")
                       ),
                       h.label.class(labelClass).children(
                         "Name",
@@ -192,10 +189,7 @@ export const TokensPage = Html.component(TokensLogic).make({
             AlertDialogViewport(h, alert).children(
               AlertDialogPopup(h, alert).children(
                 AlertDialogHeader(h).children(
-                  AlertDialogTitle(h, alert).children("Revoke this token?"),
-                  AlertDialogDescription(h, alert).children(
-                    "Whatever uses it stops working at once. Revoking this browser's own session logs you out."
-                  )
+                  AlertDialogTitle(h, alert).children("Revoke this token?")
                 ),
                 AlertDialogFooter(h).children(
                   Button(h, { element: alert.close(h.button), variant: "outline" }).children("Cancel"),
