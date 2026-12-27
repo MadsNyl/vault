@@ -50,6 +50,15 @@ const SecretsDef = Component.define({
   }
 })
 
+/** Reads one value and reports it to this logic. */
+export const revealCommand = (project: string, name: string) =>
+  RevealSecret.make({ params: { project, name } }).pipe(
+    Command.match({
+      onSuccess: (secret) => SecretsMessage.SucceededReveal({ name, value: secret.value }),
+      onFailure: (error) => SecretsMessage.Failed({ reason: errorText(error) })
+    })
+  )
+
 const without = (record: Record<string, string>, key: string) => {
   const { [key]: _gone, ...rest } = record
   return rest
@@ -58,15 +67,9 @@ const without = (record: Record<string, string>, key: string) => {
 export const SecretsLogic = SecretsDef.logic({
   init: () => ({ revealed: {}, editor: null, confirmDelete: null, error: null }),
   update: {
+    // Fetched once per page visit: a value already here isn't read (and logged) again.
     RequestedReveal: ($, { name }) =>
-      $.run(
-        RevealSecret.make({ params: { project: $.props.project, name } }).pipe(
-          Command.match({
-            onSuccess: (secret) => SecretsMessage.SucceededReveal({ name, value: secret.value }),
-            onFailure: (error) => SecretsMessage.Failed({ reason: errorText(error) })
-          })
-        )
-      ),
+      $.model.revealed[name] !== undefined ? $.model : $.run(revealCommand($.props.project, name)),
     SucceededReveal: ($, { name, value }) => $.evolve({ revealed: (r) => ({ ...r, [name]: value }) }),
     RequestedHide: ($, { name }) => $.evolve({ revealed: (r) => without(r, name) }),
 

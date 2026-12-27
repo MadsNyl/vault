@@ -1,4 +1,5 @@
 import { Cause } from "effect"
+import { notify, ToastProvider } from "../toast.ts"
 import { AsyncResult } from "effect/reactivity"
 import { Head } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -19,9 +20,15 @@ import { Input } from "#ui/input"
 import { errorText, formatTime } from "#shared/domain"
 import { TokensLogic, TokensMessage } from "#shared/logic/tokens"
 import { CreateAgentToken, RevokeToken } from "#shared/queries"
-import { ErrorBanner, labelClass, mono, Muted, PageHeader, tableClass, tdClass, thClass } from "../view.ts"
+import { Cols, labelClass, mono, Muted, PageHeader, tableClass, tdClass, thClass } from "../view.ts"
 
 export const TokensPage = Html.component(TokensLogic).make({
+  update: {
+    SucceededCreate: ($) => $.send(ToastProvider, notify("token-created", "success", "Token created", "Copy it now; it isn't shown again.")),
+    SucceededRevoke: ($) => $.send(ToastProvider, notify("token-revoked", "success", "Token revoked")),
+    Failed: ($, { reason }) =>
+      $.model.draft !== null ? $.model : $.send(ToastProvider, notify("tokens-error", "error", "That didn't work", reason))
+  },
   head: () => [Head.title("Tokens")],
   view: (h, model) =>
     h.section.class("flex flex-col gap-5").children(
@@ -29,13 +36,13 @@ export const TokensPage = Html.component(TokensLogic).make({
         PageHeader(h, "Tokens", "Login sessions and agent tokens. Agents use a token as SEC_TOKEN with the sec CLI."),
         Button(h, { onPress: TokensMessage.RequestedCreate() }).children("New agent token")
       ),
-      ErrorBanner(h, model.error, TokensMessage.DismissedError()),
       AsyncResult.match(h.queries.tokens, {
         onInitial: () => Muted(h, "Loading…"),
         onFailure: ({ cause }) => Muted(h, `Couldn't load tokens: ${errorText(Cause.squash(cause))}`),
         onSuccess: ({ value: tokens }) =>
           h.div.class("overflow-x-auto rounded-lg border").children(
-            h.table.class(tableClass).children(
+            h.table.class(`${tableClass} min-w-[860px]`).children(
+              Cols(h, ["w-[22%]", "w-20", "", "w-24", "w-36", "w-36", "w-24"]),
               h.thead(
                 h.tr(["Name", "Kind", "Projects", "Access", "Last used", "Expires", ""].map((t) => h.th.class(thClass).children(t)))
               ),
@@ -44,7 +51,7 @@ export const TokensPage = Html.component(TokensLogic).make({
                   h.tr.key(t.id).children(
                     h.td.class(`${tdClass} font-medium`).children(t.name, h.div.class(`${mono} text-xs text-muted-foreground`).children(t.id)),
                     h.td.class(tdClass).children(t.kind === "session" ? "login" : "agent"),
-                    h.td.class(`${tdClass} ${mono}`).children(t.projects.join(", ")),
+                    h.td.class(`${tdClass} ${mono}`).attr("title", t.projects.join(", ")).children(t.projects.join(", ")),
                     h.td.class(tdClass).children(t.canWrite ? "read/write" : "read-only"),
                     h.td.class(`${tdClass} text-xs text-muted-foreground whitespace-nowrap`).children(formatTime(t.lastUsedAt)),
                     h.td.class(`${tdClass} text-xs text-muted-foreground whitespace-nowrap`).children(formatTime(t.expiresAt)),

@@ -1,4 +1,5 @@
 import { Cause, Effect, Schema } from "effect"
+import { notify, ToastProvider } from "../toast.ts"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Head, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -16,15 +17,17 @@ import { Button } from "#ui/button"
 import { DialogBackdrop, DialogDescription, DialogFooter, DialogHeader, DialogPopup, DialogTitle, DialogViewport } from "#ui/dialog"
 import { Input, inputVariants } from "#ui/input"
 import { errorText, formatTime } from "#shared/domain"
-import { RevealSecret, SetSecret, DeleteSecret } from "#shared/queries"
-import { SecretsLogic, SecretsMessage } from "#shared/logic/secrets"
-import { ErrorBanner, labelClass, mono, Muted, PageHeader, tableClass, tdClass, thClass } from "../view.ts"
+import { SetSecret, DeleteSecret } from "#shared/queries"
+import { revealCommand, SecretsLogic, SecretsMessage } from "#shared/logic/secrets"
+import { Cols, labelClass, mono, Muted, PageHeader, tableClass, tdClass, thClass } from "../view.ts"
 
 // Web-only: copying needs the browser clipboard, so the host adds it.
 const WebMessage = UiSchema.TaggedEnum({
   PressedCopy: { name: Schema.String },
   Copied: { name: Schema.String },
-  ClearedCopied: {}
+  // Pointer over or focus on a masked value shows it; leaving hides it again.
+  EnteredValue: { name: Schema.String },
+  LeftValue: { name: Schema.String }
 })
 
 const CopyValue = Command.make(
@@ -40,31 +43,39 @@ const CopyValue = Command.make(
     )
 )
 
-const ClearCopied = Command.make("vault/ClearCopied", { args: {}, mode: "switch" }, () =>
-  Effect.as(Effect.sleep("1500 millis"), WebMessage.ClearedCopied()))
-
 export const SecretsPage = Html.component(SecretsLogic, {
   message: WebMessage,
-  model: Schema.Struct({ copied: Schema.NullOr(Schema.String) })
+  model: Schema.Struct({ shown: Schema.NullOr(Schema.String) })
 }).make({
-  init: () => ({ copied: null }),
+  init: () => ({ shown: null }),
   update: {
+    EnteredValue: ($, { name }) =>
+      $.model.revealed[name] !== undefined
+        ? $.evolve({ shown: name })
+        : $.evolve({ shown: name }).run(revealCommand($.props.project, name)),
+    LeftValue: ($, { name }) => ($.model.shown === name ? $.evolve({ shown: null }) : $.model),
     PressedCopy: ($, { name }) => {
       const value = $.model.revealed[name]
       return value === undefined ? $.model : $.run(CopyValue.make({ name, value }))
     },
-    Copied: ($, { name }) => $.evolve({ copied: name }).run(ClearCopied.make({})),
-    ClearedCopied: ($) => $.evolve({ copied: null })
+    Copied: ($, { name }) => $.send(ToastProvider, notify(`copy-${name}`, "info", `Copied ${name}`)),
+    // These run after the shared logic's handlers for the same messages.
+    SucceededSave: ($, { name }) =>
+      $.send(ToastProvider, notify(`save-${name}`, "success", `Saved ${name}`, `in ${$.props.project}`)),
+    SucceededDelete: ($, { name }) =>
+      $.send(ToastProvider, notify(`delete-${name}`, "success", `Deleted ${name}`, `from ${$.props.project}`)),
+    // An editor error already shows inside the open dialog.
+    Failed: ($, { reason }) =>
+      $.model.editor !== null ? $.model : $.send(ToastProvider, notify("secrets-error", "error", "That didn't work", reason))
   },
   head: ({ props }) => [Head.title(props.project)],
   view: (h, model) => {
     const project = h.props.project
     return h.section.class("flex flex-col gap-5").children(
       h.div.class("flex items-end justify-between gap-4").children(
-        PageHeader(h, project, "Secrets in this project. Values stay hidden until you reveal them; every reveal is logged."),
+        PageHeader(h, project, "Hover over a value to show it. The first look at each value is logged."),
         Button(h, { onPress: SecretsMessage.RequestedNew() }).children("New secret")
       ),
-      ErrorBanner(h, model.error, SecretsMessage.DismissedError()),
       AsyncResult.match(h.queries.secrets, {
         onInitial: () => Muted(h, "Loading…"),
         onFailure: ({ cause }) => Muted(h, `Couldn't load secrets: ${errorText(Cause.squash(cause))}`),
@@ -72,17 +83,29 @@ export const SecretsPage = Html.component(SecretsLogic, {
           secrets.length === 0
             ? Muted(h, "No secrets here yet.")
             : h.div.class("overflow-x-auto rounded-lg border").children(
-              h.table.class(tableClass).children(
+              h.table.class(`${tableClass} min-w-[720px]`).children(
+                Cols(h, ["w-[30%]", "", "w-48", "w-52"]),
                 h.thead(h.tr(["Name", "Value", "Updated", ""].map((t) => h.th.class(thClass).children(t)))),
                 h.tbody(
                   secrets.map((s) => {
                     const value = model.revealed[s.name]
                     return h.tr.key(s.name).children(
-                      h.td.class(`${tdClass} ${mono} font-medium`).children(s.name),
+                      h.td.class(`${tdClass} ${mono} font-medium`).attr("title", s.name).children(s.name),
                       h.td.class(`${tdClass} ${mono} max-w-[28rem]`).children(
-                        value === undefined
-                          ? h.span.class("text-muted-foreground tracking-widest").children("••••••••")
-                          : h.code.class("block truncate select-all").attr("title", value).children(value)
+                        h.div
+                          .attrs({ tabindex: "0", "aria-label": `Value of ${s.name}, hover or focus to show` })
+                          .class("cursor-default truncate rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/40")
+                          .on("pointerenter", WebMessage.EnteredValue({ name: s.name }))
+                          .on("focus", WebMessage.EnteredValue({ name: s.name }))
+                          .on("pointerleave", WebMessage.LeftValue({ name: s.name }))
+                          .on("blur", WebMessage.LeftValue({ name: s.name }))
+                          .children(
+                            model.shown === s.name && value !== undefined
+                              ? h.code.class("select-all").attr("title", value).children(value)
+                              : h.span.class("text-muted-foreground tracking-widest").children(
+                                model.shown === s.name ? "loading…" : "••••••••"
+                              )
+                          )
                       ),
                       h.td.class(`${tdClass} text-xs text-muted-foreground whitespace-nowrap`).children(
                         formatTime(s.updatedAt),
@@ -91,18 +114,9 @@ export const SecretsPage = Html.component(SecretsLogic, {
                       ),
                       h.td.class(`${tdClass} whitespace-nowrap text-right`).children(
                         h.div.class("inline-flex gap-1").children(
-                          value === undefined
-                            ? Button(h, {
-                              variant: "ghost",
-                              size: "sm",
-                              loading: h.isRunning(RevealSecret),
-                              onPress: SecretsMessage.RequestedReveal({ name: s.name })
-                            }).children("Reveal")
-                            : Button(h, { variant: "ghost", size: "sm", onPress: SecretsMessage.RequestedHide({ name: s.name }) })
-                              .children("Hide"),
                           value !== undefined &&
                             Button(h, { variant: "ghost", size: "sm", onPress: WebMessage.PressedCopy({ name: s.name }) })
-                              .children(model.copied === s.name ? "Copied" : "Copy"),
+                              .children("Copy"),
                           Button(h, { variant: "ghost", size: "sm", onPress: SecretsMessage.RequestedEdit({ name: s.name }) })
                             .children("Edit"),
                           Button(h, { variant: "ghost", size: "sm", class: "text-destructive", onPress: SecretsMessage.RequestedDelete({ name: s.name }) })

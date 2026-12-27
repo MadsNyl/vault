@@ -5,7 +5,7 @@ import { Html } from "effect/ui/html"
 import { Input } from "#ui/input"
 import { errorText, formatTime } from "#shared/domain"
 import { AuditLogic, AuditMessage, filterAudit } from "#shared/logic/audit"
-import { mono, Muted, PageHeader, tableClass, tdClass, thClass } from "../view.ts"
+import { Cols, mono, Muted, PageHeader, tableClass, tdClass, thClass } from "../view.ts"
 
 export const AuditPage = Html.component(AuditLogic).make({
   head: () => [Head.title("Audit log")],
@@ -24,13 +24,14 @@ export const AuditPage = Html.component(AuditLogic).make({
           return entries.length === 0
             ? Muted(h, "Nothing matches.")
             : h.div.class("overflow-x-auto rounded-lg border").children(
-              h.table.class(tableClass).children(
+              h.table.class(`${tableClass} min-w-[720px]`).children(
+                Cols(h, ["w-36", "w-[32%]", "w-40", ""]),
                 h.thead(h.tr(["When", "Who", "Action", "Secret"].map((t) => h.th.class(thClass).children(t)))),
                 h.tbody(
                   entries.map((e, i) =>
                     h.tr.key(`${e.at}-${i}`).children(
                       h.td.class(`${tdClass} text-xs text-muted-foreground whitespace-nowrap`).children(formatTime(e.at)),
-                      h.td.class(tdClass).children(e.actor),
+                      h.td.class(tdClass).attr("title", e.actor).children(e.actor),
                       h.td.class(`${tdClass} ${mono}`).children(e.action),
                       h.td.class(`${tdClass} ${mono}`).children(e.project ? `${e.project}/${e.name ?? "*"}` : "")
                     )

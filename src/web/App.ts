@@ -4,6 +4,8 @@ import { Command, Head, Router, UiSchema } from "effect/ui"
 import { Html, HtmlHead } from "effect/ui/html"
 import { Button, buttonVariants } from "#ui/button"
 import { Input } from "#ui/input"
+import { Toaster } from "#ui/toast"
+import { ToastProvider } from "effect/ui/kit"
 import { errorText, PROJECT_RE } from "#shared/domain"
 import { GetMe, ListProjects, Logout } from "#shared/queries"
 import { AuditPage } from "./pages/AuditPage.ts"
@@ -73,7 +75,10 @@ export const App = Html.component({
           ? LoginScreen(h)
           : h.div.class("grid min-h-screen place-items-center").children(Muted(h, errorText(Cause.squash(cause)))),
       onSuccess: ({ value: me }) =>
+        ToastProvider(h, {
+          view: (toasts) =>
         h.div.class("flex min-h-screen flex-col").children(
+          Toaster(h, toasts),
           h.header.class("flex h-13 items-center justify-between border-b px-5").children(
             h.a.attr("href", AppRoute.Index.href()).class("text-[15px] font-semibold tracking-tight no-underline text-foreground").children(
               "vault"
@@ -86,7 +91,7 @@ export const App = Html.component({
           ),
           h.div.class("flex flex-1 flex-col md:flex-row").children(
             h.nav.attr("aria-label", "Sections").class("flex flex-col gap-1 border-b p-3 md:w-56 md:border-r md:border-b-0").children(
-              h.p.class("m-0 px-2 pt-1 pb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase").children("Projects"),
+              h.p.class("m-0 px-2 pt-1 pb-1 text-xs font-medium text-muted-foreground").children("Projects"),
               AsyncResult.isSuccess(h.queries.projects)
                 ? h.queries.projects.value.map(({ project, count }) =>
                   h.a.key(project)
@@ -96,7 +101,7 @@ export const App = Html.component({
                 )
                 : null,
               h.a.attr("href", AppRoute.Index.href()).class(navLink(model.route._tag === "Index")).children("+ New project"),
-              h.p.class("m-0 px-2 pt-4 pb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase").children("Access"),
+              h.p.class("m-0 px-2 pt-4 pb-1 text-xs font-medium text-muted-foreground").children("Access"),
               h.a.attr("href", AppRoute.Tokens.href()).class(navLink(model.route._tag === "Tokens")).children("Tokens"),
               h.a.attr("href", AppRoute.Audit.href()).class(navLink(model.route._tag === "Audit")).children("Audit log")
             ),
@@ -128,6 +133,7 @@ export const App = Html.component({
             )
           )
         )
+        })
     })
 })
 
@@ -138,8 +144,8 @@ const LoginScreen = (h: Html.H<typeof AppMessage.Type>) =>
         h.h1.class("m-0 text-xl font-semibold tracking-tight").children("vault"),
         h.p.class("m-0 text-[13px] text-muted-foreground").children("Secrets for madsnylund.no projects. Sign in with your Google account.")
       ),
-      // A plain form, so the browser leaves the app for the Google flow instead of the router intercepting it.
-      h.form.attrs({ method: "get", action: "/auth/login" }).children(
+      // `rel="external"` makes the router leave this GET form alone, so the browser does a full load of /auth/login.
+      h.form.attrs({ method: "get", action: "/auth/login", rel: "external" }).children(
         h.button.class(buttonVariants({ class: "w-full" })).attr("type", "submit").children("Continue with Google")
       )
     )

@@ -31,7 +31,7 @@ const call = (env: Env, method: string, path: string, opts: { cookie?: string; b
         ...(opts.cookie ? { cookie: opts.cookie } : {}),
         ...(opts.body === undefined ? {} : { "content-type": "application/json" })
       },
-      body: opts.body === undefined ? undefined : JSON.stringify(opts.body)
+      body: opts.body === undefined ? null : JSON.stringify(opts.body)
     }),
     env
   )
