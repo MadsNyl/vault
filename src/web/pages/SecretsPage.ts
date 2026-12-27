@@ -87,6 +87,8 @@ const Tip = (
   }
 ) =>
   Tooltip(h, {
+    // Each tooltip is its own instance; without a key, siblings would share one.
+    key: options.id,
     props: { open: options.open, sideOffset: 6, delay: 250 },
     onEmit: {
       RequestedOpen: () => WebMessage.OpenedTip({ id: options.id }),
@@ -95,7 +97,7 @@ const Tip = (
     view: (tooltip) =>
       h.span.class("inline-flex max-w-full").children(
         options.trigger(tooltip),
-        TooltipPositioner(h, tooltip).children(TooltipPopup(h, tooltip).children(TooltipArrow(h, tooltip), options.label))
+        TooltipPositioner(h, tooltip).children(TooltipPopup(h, tooltip, { class: "font-sans" }).children(TooltipArrow(h, tooltip), options.label))
       )
   })
 
@@ -135,7 +137,7 @@ export const SecretsPage = Html.component(SecretsLogic, {
       $.send(ToastProvider, notify(`delete-${name}`, "success", `Deleted ${name}`, `from ${$.props.project}`)),
     // An editor error already shows inside the open dialog.
     Failed: ($, { reason }) =>
-      $.model.editor !== null ? $.model : $.send(ToastProvider, notify("secrets-error", "error", "That didn't work", reason))
+      $.model.editorOpen ? $.model : $.send(ToastProvider, notify("secrets-error", "error", "That didn't work", reason))
   },
   head: ({ props }) => [Head.title(props.project)],
   view: (h, model) => {
@@ -243,7 +245,7 @@ export const SecretsPage = Html.component(SecretsLogic, {
 
       // ---------- add / edit dialog ----------
       Dialog(h, {
-        props: { open: model.editor !== null },
+        props: { open: model.editorOpen },
         onEmit: {
           RequestedOpen: () => undefined,
           RequestedClose: () => SecretsMessage.RequestedCloseEditor(),
@@ -290,7 +292,7 @@ export const SecretsPage = Html.component(SecretsLogic, {
 
       // ---------- delete confirmation ----------
       AlertDialog(h, {
-        props: { open: model.confirmDelete !== null },
+        props: { open: model.deleteOpen },
         onEmit: {
           RequestedOpen: () => undefined,
           RequestedClose: () => SecretsMessage.CancelledDelete(),

@@ -53,3 +53,14 @@ export const Icon = <Msg>(h: Html.H<Msg>, name: IconName, className = "size-4") 
   h.el("svg")
     .attrs({ viewBox: "0 0 24 24", fill: "none", "aria-hidden": "true", class: `shrink-0 ${className}` })
     .children((icons[name] as IconData).map(([tag, attrs]) => h.el(tag).attrs(toAttrs(attrs))))
+
+/** The app mark, as in public/favicon.svg: the padlock on a rounded square in the inverse colours. */
+export const Logo = <Msg>(h: Html.H<Msg>, size: "sm" | "lg" = "sm") =>
+  h.span
+    .attr("aria-hidden", "true")
+    .class(
+      size === "sm"
+        ? "grid size-7 shrink-0 place-items-center rounded-[7px] bg-foreground text-background"
+        : "grid size-12 shrink-0 place-items-center rounded-xl bg-foreground text-background"
+    )
+    .children(Icon(h, "logo", size === "sm" ? "size-[18px]" : "size-7"))

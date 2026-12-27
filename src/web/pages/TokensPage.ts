@@ -30,7 +30,7 @@ export const TokensPage = Html.component(TokensLogic).make({
     SucceededCreate: ($) => $.send(ToastProvider, notify("token-created", "success", "Token created", "Copy it now; it isn't shown again.")),
     SucceededRevoke: ($) => $.send(ToastProvider, notify("token-revoked", "success", "Token revoked")),
     Failed: ($, { reason }) =>
-      $.model.draft !== null ? $.model : $.send(ToastProvider, notify("tokens-error", "error", "That didn't work", reason))
+      $.model.dialogOpen && $.model.created === null ? $.model : $.send(ToastProvider, notify("tokens-error", "error", "That didn't work", reason))
   },
   head: () => [Head.title("Tokens")],
   view: (h, model) =>
@@ -93,7 +93,7 @@ export const TokensPage = Html.component(TokensLogic).make({
 
       // ---------- create dialog; after creating, it shows the token once ----------
       Dialog(h, {
-        props: { open: model.draft !== null || model.created !== null },
+        props: { open: model.dialogOpen },
         onEmit: {
           RequestedOpen: () => undefined,
           RequestedClose: () => TokensMessage.RequestedCloseDialog(),
@@ -177,7 +177,7 @@ export const TokensPage = Html.component(TokensLogic).make({
 
       // ---------- revoke confirmation ----------
       AlertDialog(h, {
-        props: { open: model.confirmRevoke !== null },
+        props: { open: model.revokeOpen },
         onEmit: {
           RequestedOpen: () => undefined,
           RequestedClose: () => TokensMessage.CancelledRevoke(),

@@ -15,7 +15,7 @@ import { AuditPage } from "./pages/AuditPage.ts"
 import { SecretsPage } from "./pages/SecretsPage.ts"
 import { TokensPage } from "./pages/TokensPage.ts"
 import { AppRoute } from "./routes.ts"
-import { Icon } from "./icons.ts"
+import { Icon, Logo } from "./icons.ts"
 import { EmptyState, labelClass, mono, Muted, PageHeader, Skeleton } from "./view.ts"
 
 const AppNavigation = Router.navigable(AppRoute)
@@ -51,6 +51,7 @@ export const App = Html.component({
     route: AppRoute,
     /** The New project dialog's draft; `null` while it's closed. */
     newProject: Schema.NullOr(Schema.Struct({ name: Schema.String, error: Schema.NullOr(Schema.String) })),
+    newProjectOpen: Schema.Boolean,
     accountOpen: Schema.Boolean
   }),
   message: AppMessage,
@@ -59,21 +60,21 @@ export const App = Html.component({
     projects: { query: ListProjects, args: () => ({}) }
   }
 }).make({
-  init: ($) => ({ route: $.props.route, newProject: null, accountOpen: false }),
+  init: ($) => ({ route: $.props.route, newProject: null, newProjectOpen: false, accountOpen: false }),
   update: {
     ChangedRoute: ($, { route }) => $.evolve({ route }),
-    RequestedNewProject: ($) => $.evolve({ newProject: { name: "", error: null } }),
-    RequestedCloseNewProject: ($) => $.evolve({ newProject: null }),
-    ChangedNewProject: ($, { name }) => ($.model.newProject === null ? $.model : $.evolve({ newProject: { name, error: null } })),
+    RequestedNewProject: ($) => $.evolve({ newProject: { name: "", error: null }, newProjectOpen: true }),
+    RequestedCloseNewProject: ($) => $.evolve({ newProjectOpen: false }),
+    ChangedNewProject: ($, { name }) => ($.model.newProject === null || !$.model.newProjectOpen ? $.model : $.evolve({ newProject: { name, error: null } })),
     SubmittedNewProject: ($) => {
       const draft = $.model.newProject
-      if (draft === null) return $.model
+      if (draft === null || !$.model.newProjectOpen) return $.model
       const project = draft.name.trim()
       if (!PROJECT_RE.test(project)) {
         return $.evolve({ newProject: { ...draft, error: "Lowercase letters, digits, dots, dashes and underscores." } })
       }
       // A project exists once it has a secret, so open its (empty) page to add the first one.
-      return $.evolve({ newProject: null }).run(AppNavigation.Project.push({ params: { project } }).pipe(Command.asNoop))
+      return $.evolve({ newProjectOpen: false }).run(AppNavigation.Project.push({ params: { project } }).pipe(Command.asNoop))
     },
     RequestedOpenAccount: ($) => $.evolve({ accountOpen: true }),
     RequestedCloseAccount: ($) => $.evolve({ accountOpen: false }),
@@ -103,12 +104,12 @@ export const App = Html.component({
           view: (toasts) =>
         h.div.class("flex min-h-screen flex-col md:flex-row").children(
           Toaster(h, toasts),
-          NewProjectDialog(h, model.newProject),
+          NewProjectDialog(h, model.newProject, model.newProjectOpen),
           h.aside.class("flex shrink-0 flex-col border-b md:sticky md:top-0 md:h-screen md:w-60 md:border-r md:border-b-0").children(
             h.a
               .attr("href", AppRoute.Index.href())
               .class("flex h-14 items-center gap-2 px-5 text-[15px] font-semibold tracking-tight text-foreground no-underline")
-              .children(Icon(h, "logo", "size-5"), "Vault"),
+              .children(Logo(h), "Vault"),
             h.nav.attr("aria-label", "Sections").class("flex flex-1 flex-col gap-1 overflow-y-auto px-3 pb-3").children(
               h.p.class("m-0 px-2 pt-1 pb-1 text-xs font-medium text-muted-foreground").children("Projects"),
               AsyncResult.match(h.queries.projects, {
@@ -141,20 +142,7 @@ export const App = Html.component({
             h.main.class("min-w-0 flex-1 p-5 md:p-8").children(
               h.div.class("mx-auto max-w-5xl").children(
                 AppRoute.match(model.route, {
-                  Index: () =>
-                    AsyncResult.isSuccess(h.queries.projects) && h.queries.projects.value.length === 0
-                      ? EmptyState(h, {
-                        icon: "folderAdd",
-                        title: "No projects yet",
-                        description: "A project groups the secrets of one app or service. Create one to add its first secret.",
-                        action: Button(h, { variant: "outline", onPress: AppMessage.RequestedNewProject() }).children(Icon(h, "add"), "New project")
-                      })
-                      : EmptyState(h, {
-                        icon: "folder",
-                        title: "Pick a project",
-                        description: "Choose a project in the sidebar to see its secrets, or create a new one.",
-                        action: Button(h, { variant: "outline", onPress: AppMessage.RequestedNewProject() }).children(Icon(h, "add"), "New project")
-                      }),
+                  Index: () => Home(h, h.queries.projects),
                   Project: (route) => SecretsPage(h, { key: AppRoute.printPath(route), props: { project: route.params.project } }),
                   Tokens: (route) => TokensPage(h, { key: AppRoute.printPath(route) }),
                   Audit: (route) => AuditPage(h, { key: AppRoute.printPath(route) }),
@@ -171,7 +159,7 @@ const LoginScreen = (h: Html.H<typeof AppMessage.Type>) =>
   h.div.class("grid min-h-screen place-items-center p-6").children(
     h.div.class("flex w-full max-w-sm flex-col gap-5 rounded-xl border bg-card p-7 shadow-sm").children(
       h.div.class("flex flex-col gap-1.5").children(
-        h.div.class("mb-2 grid size-11 place-items-center rounded-full bg-muted").children(Icon(h, "logo", "size-5")),
+        h.div.class("mb-2").children(Logo(h, "lg")),
         h.h1.class("m-0 text-xl font-semibold tracking-tight").children("Vault"),
         h.p.class("m-0 text-[13px] text-muted-foreground").children("Secrets for madsnylund.no projects. Sign in with your Google account.")
       ),
@@ -234,7 +222,7 @@ const UserAvatar = (h: Html.H<typeof AppMessage.Type>, email: string) =>
 const ShellSkeleton = (h: Html.H<typeof AppMessage.Type>) =>
   h.div.attrs({ role: "status", "aria-label": "Loading" }).class("flex min-h-screen flex-col md:flex-row").children(
     h.aside.class("flex shrink-0 flex-col border-b md:h-screen md:w-60 md:border-r md:border-b-0").children(
-      h.div.class("flex h-14 items-center gap-2 px-5").children(Skeleton(h, "size-5 rounded-md"), Skeleton(h, "h-4 w-12")),
+      h.div.class("flex h-14 items-center gap-2 px-5").children(Skeleton(h, "size-7 rounded-[7px]"), Skeleton(h, "h-4 w-12")),
       h.div.class("flex flex-1 flex-col gap-1 px-3 pb-3").children(
         Skeleton(h, "mx-2 mt-1 mb-2 h-3 w-16"),
         ["w-24", "w-16", "w-20", "w-24"].map((w, i) => h.div.key(String(i)).class("flex h-7 items-center gap-2 px-2.5").children(Skeleton(h, "size-4"), Skeleton(h, `h-3 ${w}`))),
@@ -253,10 +241,11 @@ const ShellSkeleton = (h: Html.H<typeof AppMessage.Type>) =>
 
 const NewProjectDialog = (
   h: Html.H<typeof AppMessage.Type>,
-  draft: { readonly name: string; readonly error: string | null } | null
+  draft: { readonly name: string; readonly error: string | null } | null,
+  open: boolean
 ) =>
   Dialog(h, {
-    props: { open: draft !== null },
+    props: { open },
     onEmit: { RequestedOpen: () => undefined, RequestedClose: () => AppMessage.RequestedCloseNewProject(), Settled: () => undefined },
     view: (dialog) =>
       h.div.children(dialog.portal(h.div)?.children(
@@ -284,3 +273,64 @@ const NewProjectDialog = (
         )
       ))
   })
+
+const cardClass =
+  "flex flex-col gap-3 rounded-lg border bg-card p-4 text-left no-underline text-foreground shadow-xs transition-[border-color,box-shadow] hover:border-ring/40 hover:shadow-sm"
+
+/** The landing page: a heading, then a card per project and one to create a project. */
+const Home = (
+  h: Html.H<typeof AppMessage.Type>,
+  projects: AsyncResult.AsyncResult<ReadonlyArray<{ readonly project: string; readonly count: number }>, unknown>
+) => {
+  if (AsyncResult.isSuccess(projects) && projects.value.length === 0) {
+    return EmptyState(h, {
+      icon: "folderAdd",
+      title: "No projects yet",
+      description: "A project groups the secrets of one app or service. Create one to add its first secret.",
+      action: Button(h, { variant: "outline", onPress: AppMessage.RequestedNewProject() }).children(Icon(h, "add"), "New project")
+    })
+  }
+  if (AsyncResult.isFailure(projects)) {
+    return EmptyState(h, { icon: "alert", tone: "error", title: "Couldn't load projects", description: errorText(Cause.squash(projects.cause)) })
+  }
+  return h.section.class("flex flex-col items-center gap-10 pt-6 md:pt-12").children(
+    h.div.class("flex max-w-md flex-col items-center gap-3 text-center").children(
+      Logo(h, "lg"),
+      h.h1.class("m-0 text-2xl font-semibold tracking-tight").children("Your projects"),
+      h.p.class("m-0 text-[13px] text-muted-foreground").children(
+        "Each project holds the secrets of one app or service. Open one to see, add or change its secrets."
+      )
+    ),
+    h.div.class("grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3").children(
+      AsyncResult.isSuccess(projects)
+        ? [
+          ...projects.value.map(({ project, count }) =>
+            h.a.key(project).attr("href", AppRoute.Project.href({ params: { project } })).class(cardClass).children(
+              h.div.class("grid size-9 place-items-center rounded-md bg-muted text-muted-foreground").children(Icon(h, "folder")),
+              h.div.class("flex min-w-0 flex-col gap-0.5").children(
+                h.span.class("truncate font-mono text-[13.5px] font-medium").children(project),
+                h.span.class("text-xs text-muted-foreground").children(count === 1 ? "1 secret" : `${count} secrets`)
+              )
+            )
+          ),
+          h.button
+            .key("new")
+            .attr("type", "button")
+            .class(`${cardClass} cursor-pointer border-dashed bg-transparent shadow-none`)
+            .on("click", AppMessage.RequestedNewProject())
+            .children(
+              h.div.class("grid size-9 place-items-center rounded-md border border-dashed text-muted-foreground").children(Icon(h, "add")),
+              h.div.class("flex flex-col gap-0.5").children(
+                h.span.class("text-[13.5px] font-medium").children("New project"),
+                h.span.class("text-xs text-muted-foreground").children("Starts with its first secret")
+              )
+            )
+        ]
+        : [0, 1, 2].map((i) =>
+          h.div.key(String(i)).class("flex flex-col gap-3 rounded-lg border p-4").children(
+            Skeleton(h, "size-9 rounded-md"),
+            h.div.class("flex flex-col gap-1.5").children(Skeleton(h, `h-3.5 ${["w-24", "w-32", "w-20"][i]}`), Skeleton(h, "h-3 w-16"))
+          ))
+    )
+  )
+}

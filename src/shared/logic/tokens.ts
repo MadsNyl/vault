@@ -41,11 +41,14 @@ const TokensDef = Component.define({
     /** The new token, shown once until the dialog closes. */
     created: Schema.NullOr(Schema.Struct({ id: Schema.String, token: Schema.String })),
     confirmRevoke: Schema.NullOr(Schema.String),
+    // Content outlives these flags so the dialogs don't empty out while they animate closed.
+    dialogOpen: Schema.Boolean,
+    revokeOpen: Schema.Boolean,
     error: Schema.NullOr(Schema.String)
   }),
   message: TokensMessage,
   // The created token must not come back after a remount.
-  restore: (model) => ({ ...model, created: null }),
+  restore: (model) => ({ ...model, created: null, dialogOpen: false, revokeOpen: false }),
   queries: {
     tokens: { query: ListTokens, args: () => ({}) },
     projects: { query: ListProjects, args: () => ({}) }
@@ -55,9 +58,9 @@ const TokensDef = Component.define({
 const emptyDraft = { name: "", projects: [], extra: "", canWrite: false, ttlDays: "", error: null }
 
 export const TokensLogic = TokensDef.logic({
-  init: () => ({ draft: null, created: null, confirmRevoke: null, error: null }),
+  init: () => ({ draft: null, created: null, confirmRevoke: null, dialogOpen: false, revokeOpen: false, error: null }),
   update: {
-    RequestedCreate: ($) => $.evolve({ draft: emptyDraft, created: null }),
+    RequestedCreate: ($) => $.evolve({ draft: emptyDraft, created: null, dialogOpen: true }),
     ChangedDraftName: ($, { name }) => ($.model.draft ? $.evolve({ draft: { ...$.model.draft, name, error: null } }) : $.model),
     ToggledDraftProject: ($, { project }) => {
       const d = $.model.draft
@@ -71,7 +74,7 @@ export const TokensLogic = TokensDef.logic({
     ChangedDraftTtl: ($, { text }) => ($.model.draft ? $.evolve({ draft: { ...$.model.draft, ttlDays: text, error: null } }) : $.model),
     RequestedSubmit: ($) => {
       const d = $.model.draft
-      if (!d) return $.model
+      if (!d || !$.model.dialogOpen || $.model.created !== null) return $.model
       const name = d.name.trim()
       const extra = d.extra.split(",").map((p) => p.trim()).filter(Boolean)
       const projects = [...new Set([...d.projects, ...extra])]
@@ -93,13 +96,13 @@ export const TokensLogic = TokensDef.logic({
         )
       )
     },
-    SucceededCreate: ($, created) => $.evolve({ draft: null, created }),
-    RequestedCloseDialog: ($) => $.evolve({ draft: null, created: null }),
-    RequestedRevoke: ($, { id }) => $.evolve({ confirmRevoke: id }),
-    CancelledRevoke: ($) => $.evolve({ confirmRevoke: null }),
+    SucceededCreate: ($, created) => $.evolve({ created }),
+    RequestedCloseDialog: ($) => $.evolve({ dialogOpen: false }),
+    RequestedRevoke: ($, { id }) => $.evolve({ confirmRevoke: id, revokeOpen: true }),
+    CancelledRevoke: ($) => $.evolve({ revokeOpen: false }),
     ConfirmedRevoke: ($) => {
       const id = $.model.confirmRevoke
-      if (id === null) return $.model
+      if (id === null || !$.model.revokeOpen) return $.model
       return $.run(
         RevokeToken.make({ params: { id } }).pipe(
           Command.match({
@@ -109,11 +112,11 @@ export const TokensLogic = TokensDef.logic({
         )
       )
     },
-    SucceededRevoke: ($) => $.evolve({ confirmRevoke: null }),
+    SucceededRevoke: ($) => $.evolve({ revokeOpen: false }),
     Failed: ($, { reason }) =>
-      $.model.draft !== null
+      $.model.draft !== null && $.model.dialogOpen && $.model.created === null
         ? $.evolve({ draft: { ...$.model.draft, error: reason } })
-        : $.evolve({ confirmRevoke: null, error: reason }),
+        : $.evolve({ revokeOpen: false, error: reason }),
     DismissedError: ($) => $.evolve({ error: null })
   }
 })

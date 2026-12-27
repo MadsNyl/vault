@@ -38,13 +38,16 @@ const SecretsDef = Component.define({
   model: Schema.Struct({
     /** Values revealed in this view; dropped when the page goes away. */
     revealed: Schema.Record(Schema.String, Schema.String),
+    // A dialog's content outlives its `open` flag, so it doesn't empty out while it animates closed.
     editor: Schema.NullOr(Editor),
+    editorOpen: Schema.Boolean,
     confirmDelete: Schema.NullOr(Schema.String),
+    deleteOpen: Schema.Boolean,
     error: Schema.NullOr(Schema.String)
   }),
   message: SecretsMessage,
   // Revealed values never survive a restore (e.g. hydration or a remount).
-  restore: (model) => ({ ...model, revealed: {} }),
+  restore: (model) => ({ ...model, revealed: {}, editorOpen: false, deleteOpen: false }),
   queries: {
     secrets: { query: ListSecrets, args: ({ props }) => ({ params: { project: props.project } }) }
   }
@@ -65,7 +68,7 @@ const without = (record: Record<string, string>, key: string) => {
 }
 
 export const SecretsLogic = SecretsDef.logic({
-  init: () => ({ revealed: {}, editor: null, confirmDelete: null, error: null }),
+  init: () => ({ revealed: {}, editor: null, editorOpen: false, confirmDelete: null, deleteOpen: false, error: null }),
   update: {
     // Fetched once per page visit: a value already here isn't read (and logged) again.
     RequestedReveal: ($, { name }) =>
@@ -73,17 +76,17 @@ export const SecretsLogic = SecretsDef.logic({
     SucceededReveal: ($, { name, value }) => $.evolve({ revealed: (r) => ({ ...r, [name]: value }) }),
     RequestedHide: ($, { name }) => $.evolve({ revealed: (r) => without(r, name) }),
 
-    RequestedNew: ($) => $.evolve({ editor: { mode: "new", name: "", value: "", error: null } }),
+    RequestedNew: ($) => $.evolve({ editor: { mode: "new", name: "", value: "", error: null }, editorOpen: true }),
     // Editing starts from the revealed value when there is one, else blank (the old value stays until saved).
     RequestedEdit: ($, { name }) =>
-      $.evolve({ editor: { mode: "edit", name, value: $.model.revealed[name] ?? "", error: null } }),
+      $.evolve({ editor: { mode: "edit", name, value: $.model.revealed[name] ?? "", error: null }, editorOpen: true }),
     ChangedDraftName: ($, { name }) =>
-      $.model.editor === null ? $.model : $.evolve({ editor: { ...$.model.editor, name, error: null } }),
+      $.model.editor === null || !$.model.editorOpen ? $.model : $.evolve({ editor: { ...$.model.editor, name, error: null } }),
     ChangedDraftValue: ($, { value }) =>
-      $.model.editor === null ? $.model : $.evolve({ editor: { ...$.model.editor, value, error: null } }),
+      $.model.editor === null || !$.model.editorOpen ? $.model : $.evolve({ editor: { ...$.model.editor, value, error: null } }),
     RequestedSave: ($) => {
       const editor = $.model.editor
-      if (editor === null) return $.model
+      if (editor === null || !$.model.editorOpen) return $.model
       const name = editor.name.trim()
       if (!NAME_RE.test(name)) {
         return $.evolve({ editor: { ...editor, error: "Use env-var style: letters, digits and _, not starting with a digit." } })
@@ -100,17 +103,17 @@ export const SecretsLogic = SecretsDef.logic({
     },
     SucceededSave: ($, { name }) =>
       $.evolve({
-        editor: null,
+        editorOpen: false,
         // A shown value would now be stale.
         revealed: (r) => without(r, name)
       }),
-    RequestedCloseEditor: ($) => $.evolve({ editor: null }),
+    RequestedCloseEditor: ($) => $.evolve({ editorOpen: false }),
 
-    RequestedDelete: ($, { name }) => $.evolve({ confirmDelete: name }),
-    CancelledDelete: ($) => $.evolve({ confirmDelete: null }),
+    RequestedDelete: ($, { name }) => $.evolve({ confirmDelete: name, deleteOpen: true }),
+    CancelledDelete: ($) => $.evolve({ deleteOpen: false }),
     ConfirmedDelete: ($) => {
       const name = $.model.confirmDelete
-      if (name === null) return $.model
+      if (name === null || !$.model.deleteOpen) return $.model
       return $.run(
         DeleteSecret.make({ params: { project: $.props.project, name } }).pipe(
           Command.match({
@@ -120,13 +123,13 @@ export const SecretsLogic = SecretsDef.logic({
         )
       )
     },
-    SucceededDelete: ($, { name }) => $.evolve({ confirmDelete: null, revealed: (r) => without(r, name) }),
+    SucceededDelete: ($, { name }) => $.evolve({ deleteOpen: false, revealed: (r) => without(r, name) }),
 
     // Errors from a save show inside the editor; anything else in the page banner.
     Failed: ($, { reason }) =>
-      $.model.editor !== null
+      $.model.editor !== null && $.model.editorOpen
         ? $.evolve({ editor: { ...$.model.editor, error: reason } })
-        : $.evolve({ confirmDelete: null, error: reason }),
+        : $.evolve({ deleteOpen: false, error: reason }),
     DismissedError: ($) => $.evolve({ error: null })
   }
 })
