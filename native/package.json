@@ -7,8 +7,9 @@
   "main": "src/main.ts",
   "scripts": {
     "start": "expo start",
-    "ios": "expo start --ios",
-    "typecheck": "tsc --noEmit -p ."
+    "ios": "expo run:ios",
+    "typecheck": "tsc --noEmit -p .",
+    "iphone": "scripts/install-iphone.sh"
   },
   "dependencies": {
     "@effect/ui-native": "4.2.2",

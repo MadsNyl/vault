@@ -11,8 +11,13 @@
     "newArchEnabled": true,
     "ios": {
       "bundleIdentifier": "no.madsnylund.vault",
-      "supportsTablet": true
+      "supportsTablet": true,
+      "appleTeamId": "HKMDB8HRBX"
     },
-    "plugins": ["expo-web-browser", "expo-secure-store", "expo-status-bar"]
+    "plugins": [
+      "expo-web-browser",
+      "expo-secure-store",
+      "expo-status-bar"
+    ]
   }
 }

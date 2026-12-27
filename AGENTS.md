@@ -49,6 +49,11 @@ cd native && bunx tsc --noEmit -p .
 ```
 
 Shared logic can't take host-only props or queries; a native screen adds its own
-model fields and subscriptions (e.g. the colour scheme) instead. Release builds (EAS)
-use `sec run -p expo -- eas …` (`expo/EXPO_TOKEN`); installing on a device needs a
-paid Apple Developer account.
+model fields and subscriptions (e.g. the colour scheme) instead.
+
+Installed app: built and signed on this Mac, not EAS. `cd native && bun run iphone`
+(`scripts/install-iphone.sh`) runs prebuild (generates the gitignored `ios/`), pods,
+a Release `xcodebuild` with automatic signing (team `HKMDB8HRBX`, bundle
+`no.madsnylund.vault`) and installs on the phone with `devicectl` (USB, or Wi-Fi once
+"Connect via network" is on). The team profile expires 2027-12-27; rebuilding renews it.
+Not on the App Store.
